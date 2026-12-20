@@ -16,6 +16,7 @@ import android.widget.EditText
 import java.util.Locale
 import com.bratai.assistant.action.Action
 import com.bratai.assistant.action.AppExecutor
+import com.bratai.assistant.matching.AppIndex
 import com.bratai.assistant.action.ClarifyExecutor
 import com.bratai.assistant.action.ExecutorRegistry
 import com.bratai.assistant.action.MusicExecutor
@@ -63,6 +64,7 @@ class MainActivity : Activity() {
 
     private lateinit var sherpaEngine: SherpaRecognizerEngine
     private lateinit var sherpaModels: SherpaModelManager
+    private lateinit var appIndex: AppIndex
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
@@ -300,6 +302,10 @@ class MainActivity : Activity() {
 
         sherpaModels = SherpaModelManager(this)
         sherpaEngine = SherpaRecognizerEngine(this)
+        // Индекс установленных приложений: алиасы сразу, пакеты в фоне.
+        appIndex = AppIndex(this)
+        appIndex.start()
+
         voiceRepository = VoiceRepository(this)
         piperTts = PiperTtsEngine(this, voiceRepository, { ready ->
             if (!ready) {
@@ -1582,6 +1588,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        appIndex.stop()
         sherpaEngine.releaseModel()
         piperTts.release()
         androidTts.shutdown()

@@ -1,5 +1,6 @@
 package com.bratai.assistant
 
+import com.bratai.assistant.matching.PhoneticMatcher
 import com.bratai.assistant.text.Normalizer
 
 // Разбор через словарь: точное совпадение нормализованной фразы → действие.
@@ -19,6 +20,9 @@ class DictionaryParser(
 
     // Ключ без учёта порядка слов («время сколько» == «сколько время»).
     private val sortTable: Map<String, Pair<String, String>>
+
+    // Третий проход: фонетический ключ (ошибки распознавания), порог 0.85.
+    private val phoneticEntries: List<Triple<String, String, Pair<String, String>>>
 
     init {
 
@@ -44,6 +48,10 @@ class DictionaryParser(
 
         table = mutable
         sortTable = sortable
+
+        phoneticEntries = mutable.entries.map { (phrase, target) ->
+            Triple(phrase, PhoneticMatcher.toPhoneticKey(phrase), target)
+        }
     }
 
     fun size(): Int = table.size
@@ -73,7 +81,40 @@ class DictionaryParser(
             }
         }
 
-        return null
+        // Проход 3: фонетика. Только если точный и sortKey не сработали —
+        // иначе фонетика начнёт «ловить» похожие команды раньше точных.
+        val phoneticKey = PhoneticMatcher.toPhoneticKey(phrase)
+
+        if (phoneticKey.isEmpty()) return null
+
+        var bestPhrase: String? = null
+        var bestTarget: Pair<String, String>? = null
+        var bestScore = 0.0
+
+        phoneticEntries.forEach { (phrase, key, target) ->
+
+            if (key == phoneticKey) {
+                bestPhrase = phrase
+                bestTarget = target
+                bestScore = 1.0
+                return@forEach
+            }
+
+            val score = PhoneticMatcher.similarity(phoneticKey, key)
+
+            if (score > bestScore) {
+                bestScore = score
+                bestPhrase = phrase
+                bestTarget = target
+            }
+        }
+
+        if (bestScore < PhoneticMatcher.PHRASE_THRESHOLD) return null
+
+        val target = bestTarget ?: return null
+        val matched = bestPhrase ?: return null
+
+        return ActionMapper.map(target.first, target.second, matched)
     }
 }
 

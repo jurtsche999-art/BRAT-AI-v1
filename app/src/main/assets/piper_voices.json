@@ -8,7 +8,13 @@
   "modelUrl": "",
   "tokensUrl": "",
   "sha256": "",
-  "note": "голос в APK: assets/piper/dmitri, архив vits-piper-ru_RU-dmitri-medium.tar.bz2 67188551 Б, sha256 c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660"
+  "note": "голос в APK: assets/piper/dmitri, архив vits-piper-ru_RU-dmitri-medium.tar.bz2 67188551 Б, sha256 c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660",
+  "fast": {
+   "archiveUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium-int8.tar.bz2",
+   "archiveSizeBytes": 21129441,
+   "archiveSha256": "7636793307f634ce54c6e65528a91a61683114f1a6635a08caf64ba6c54e6a63",
+   "note": "int8-вариант, ~21 МБ, кандидат на v1.1 (сейчас не используется)"
+  }
  },
  {
   "id": "irina",
@@ -18,7 +24,13 @@
   "sizeBytes": 63201422,
   "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium/resolve/main/ru_RU-irina-medium.onnx",
   "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium/resolve/main/tokens.txt",
-  "sha256": ""
+  "sha256": "",
+  "fast": {
+   "archiveUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium-int8.tar.bz2",
+   "archiveSizeBytes": 21149417,
+   "archiveSha256": "b0000a509f7551a80742eed5c43b8eb03f469cb9f0a42f6feee96ce0da0ebab8",
+   "note": "int8-вариант, ~21 МБ, кандидат на v1.1 (сейчас не используется)"
+  }
  },
  {
   "id": "ruslan",
@@ -28,7 +40,13 @@
   "sizeBytes": 63201422,
   "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-ruslan-medium/resolve/main/ru_RU-ruslan-medium.onnx",
   "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-ruslan-medium/resolve/main/tokens.txt",
-  "sha256": ""
+  "sha256": "",
+  "fast": {
+   "archiveUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-ruslan-medium-int8.tar.bz2",
+   "archiveSizeBytes": 21127907,
+   "archiveSha256": "93b9f8c7b34c1420bdc253a0ce5ab1cb6b6be2e8fa26c1f3b36c6189233c3e7e",
+   "note": "int8-вариант, ~21 МБ, кандидат на v1.1 (сейчас не используется)"
+  }
  },
  {
   "id": "denis",
@@ -38,6 +56,12 @@
   "sizeBytes": 63201422,
   "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium/resolve/main/ru_RU-denis-medium.onnx",
   "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium/resolve/main/tokens.txt",
-  "sha256": ""
+  "sha256": "",
+  "fast": {
+   "archiveUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium-int8.tar.bz2",
+   "archiveSizeBytes": 21058905,
+   "archiveSha256": "d710e29eb7854c42461d16d65d3cef753cc559639ca75806edc75ba71f23af66",
+   "note": "int8-вариант, ~21 МБ, кандидат на v1.1 (сейчас не используется)"
+  }
  }
 ]

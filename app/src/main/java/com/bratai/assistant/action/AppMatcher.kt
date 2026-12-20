@@ -1,5 +1,7 @@
 package com.bratai.assistant.action
 
+import com.bratai.assistant.matching.PhoneticMatcher
+
 // Чистая логика универсального лаунчера: сопоставление сказанного
 // названия с установленными приложениями. Тестируется на JVM.
 object AppMatcher {
@@ -122,10 +124,13 @@ object AppMatcher {
     }
 
     // Лучшее приложение из списка (label to packageName), null — ничего похожего.
+    // Порядок: точное/префиксное (как было) → фонетический матч → Левенштейн.
     fun bestMatch(
         query: String,
         apps: List<Pair<String, String>>
     ): Pair<String, String>? {
+
+        val phonetic = phoneticFallback(query, apps)
 
         var best: Pair<String, String>? = null
         var bestScore = 0
@@ -163,7 +168,30 @@ object AppMatcher {
             }
         }
 
-        return if (bestScore >= 45) best else null
+        val loose = if (bestScore >= 45) best else null
+
+        // Фонетика вступает только когда старый путь ничего не нашёл или сомневается.
+        if (loose != null && bestScore >= 90) return loose
+        if (phonetic != null && (loose == null || bestScore < 70)) return phonetic
+
+        return loose
+    }
+
+    // Фонетический проход: порог 0.75, короткие имена — только по префиксу.
+    private fun phoneticFallback(
+        query: String,
+        apps: List<Pair<String, String>>
+    ): Pair<String, String>? {
+
+        if (apps.isEmpty()) return null
+
+        val candidates = apps.map { (label, pkg) ->
+            PhoneticMatcher.AppEntry(label = label, packageName = pkg, latinLabel = label)
+        }
+
+        val match = PhoneticMatcher.matchApp(query, candidates) ?: return null
+
+        return match.label to match.packageName
     }
 
     private fun levenshtein(a: String, b: String): Int {
