@@ -1,0 +1,47 @@
+{
+  "stt": {
+    "name": "sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16",
+    "dir": "zipformer-small-ru",
+    "files": [
+      {
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16/resolve/main/encoder.onnx",
+        "sha256": "",
+        "sizeBytes": 90994145
+      },
+      {
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16/resolve/main/decoder.onnx",
+        "sha256": "",
+        "sizeBytes": 2093080
+      },
+      {
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16/resolve/main/joiner.onnx",
+        "sha256": "",
+        "sizeBytes": 1026462
+      },
+      {
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16/resolve/main/tokens.txt",
+        "sha256": "",
+        "sizeBytes": 6388
+      },
+      {
+        "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16/resolve/main/bpe.model",
+        "sha256": "",
+        "sizeBytes": 246184
+      }
+    ]
+  },
+  "tts": {
+    "name": "vits-piper-ru_RU-dmitri-medium",
+    "dir": "dmitri",
+    "archive": {
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2",
+      "sha256": "",
+      "sizeBytes": 67188551
+    },
+    "model": {
+      "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx",
+      "sha256": "",
+      "sizeBytes": 0
+    }
+  }
+}

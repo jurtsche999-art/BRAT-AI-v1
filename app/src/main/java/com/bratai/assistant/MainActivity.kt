@@ -1,0 +1,1533 @@
+package com.bratai.assistant
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Button
+import android.widget.EditText
+import java.util.Locale
+import com.bratai.assistant.action.Action
+import com.bratai.assistant.action.AppExecutor
+import com.bratai.assistant.action.ClarifyExecutor
+import com.bratai.assistant.action.ExecutorRegistry
+import com.bratai.assistant.action.MusicExecutor
+import com.bratai.assistant.action.RepeatExecutor
+import com.bratai.assistant.action.ReadNotificationsExecutor
+import com.bratai.assistant.action.SetAlarmExecutor
+import com.bratai.assistant.action.SetTimerExecutor
+import com.bratai.assistant.action.SummarizeUnreadExecutor
+import com.bratai.assistant.action.TimeExecutor
+import com.bratai.assistant.action.UniversalAppExecutor
+import com.bratai.assistant.action.SayTextExecutor
+import com.bratai.assistant.action.SayVolumeExecutor
+import com.bratai.assistant.action.FlashlightExecutor
+import com.bratai.assistant.action.IntentExecutor
+import com.bratai.assistant.action.WebSearchExecutor
+import com.bratai.assistant.action.UnknownExecutor
+import com.bratai.assistant.notifications.NotificationStore
+import com.bratai.assistant.speech.AndroidTtsEngine
+import com.bratai.assistant.speech.LocalTtsEngine
+import com.bratai.assistant.speech.VoiceMode
+import com.bratai.assistant.scenario.ScenarioParser
+import com.bratai.assistant.scenario.ScenarioRunner
+import com.bratai.assistant.scenario.ScenarioStep
+import com.bratai.assistant.notifications.NotificationParser
+import com.bratai.assistant.phrases.DynamicPhrases
+import com.bratai.assistant.phrases.PhraseBank
+import com.bratai.assistant.ui.HintFormatter
+import com.bratai.assistant.ui.MainScreen
+import com.bratai.assistant.ui.OrbState
+import com.bratai.assistant.ui.PillState
+import com.bratai.assistant.ui.NetworkLabel
+import com.bratai.assistant.ui.theme.Theme
+import com.bratai.assistant.wake.WakeWordDetector
+import com.bratai.assistant.memory.QaEntryParser
+import com.bratai.assistant.memory.QaMemory
+import com.bratai.assistant.query.QuestionClassifier
+import com.bratai.assistant.query.SearchOffer
+
+class MainActivity : Activity() {
+
+    private lateinit var androidTts: AndroidTtsEngine
+    private lateinit var localTts: LocalTtsEngine
+
+
+
+    private lateinit var musicController: MusicController
+    private lateinit var volumeController: VolumeController
+    private lateinit var executorRegistry: ExecutorRegistry
+    private lateinit var understandingLog: UnderstandingLog
+    private lateinit var scenarioRunner: ScenarioRunner
+
+    private val conversationManager = ConversationManager()
+    private val conversationContext = ConversationContext()
+    private lateinit var conversationMemory: ConversationMemory
+    private lateinit var longTermMemory: LongTermMemory
+
+    private lateinit var mainScreen: MainScreen
+
+    // Прямые ссылки на вид главного экрана — чтобы старая логика
+    // продолжала писать статус и текст.
+    private lateinit var status: TextView
+    private lateinit var result: TextView
+    private lateinit var notThisButton: TextView
+
+    private var lastPhrase = ""
+    private var previousPhrase = ""
+    private var currentLogId: Long? = null
+    private var pendingScenario: List<ScenarioStep>? = null
+    private var pendingScenarioLogId: Long? = null
+
+    private val requestCode = 100
+
+    private var consecutiveErrors = 0
+
+    private var dictionaryParser: DictionaryParser = DictionaryParser(emptyList())
+
+    private lateinit var qaMemory: QaMemory
+
+    private val unknownReplies = listOf(
+        "Не понял, что ты хочешь. Скажи иначе.",
+        "Это не моё. Может, поиск открыть?",
+        "Не умею такое. Уточни, что сделать."
+    )
+
+    private val factualOffers = listOf(
+        "Не знаю. Может, открыть поиск?",
+        "Сам не читаю. Поиск открыть?",
+        "Об этом не в курсе. Открыть поиск?"
+    )
+
+    private fun seedQaMemory() {
+
+        val preferences = getSharedPreferences("brat_settings", MODE_PRIVATE)
+
+        if (preferences.getBoolean("qa_seeded", false)) {
+            return
+        }
+
+        preferences.edit().putBoolean("qa_seeded", true).apply()
+
+        if (qaMemory.size() > 0) {
+            return
+        }
+
+        try {
+
+            val raw = assets.open("qa_seed.json").bufferedReader().use { it.readText() }
+
+            val parsed = JsonCodec.parseArray(raw)
+
+            parsed.forEach { element ->
+                (element as? Map<*, *>)?.let { obj ->
+
+                    val question = obj["question"] as? String ?: return@let
+                    val answers = (obj["answers"] as? List<*>)
+                        ?.filterIsInstance<String>()
+                        .orEmpty()
+
+                    if (question.isNotEmpty() && answers.isNotEmpty()) {
+                        qaMemory.add(question, answers, "затравка")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            // Без затравки тоже работаем.
+        }
+
+        // Имя пользователя, если факт уже есть.
+        longTermMemory.get("name")?.let { nameFact ->
+            qaMemory.add("как меня зовут", listOf("Тебя зовут ${nameFact.value}."), "факт памяти")
+        }
+    }
+
+    private fun loadCapabilities() {
+
+        try {
+
+            val raw = assets.open("capabilities.json").bufferedReader().use { it.readText() }
+
+            val obj = JsonCodec.parseObject(raw)
+
+            fun list(name: String): List<String> =
+                (obj[name] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+
+            Capabilities.short = list("short")
+            Capabilities.noAccess = list("noAccess")
+            Capabilities.missing = list("missing")
+            Capabilities.detailed = list("detailed")
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "capabilities.json не прочитан: ${e.message}")
+        }
+    }
+
+    private fun loadSynonyms() {
+
+        try {
+
+            val raw = assets.open("synonyms.json").bufferedReader().use { it.readText() }
+
+            val obj = JsonCodec.parseObject(raw)
+
+            val map = HashMap<String, String>()
+
+            obj.forEach { (key, value) ->
+                if (value is String && key.isNotBlank() && value.isNotBlank()) {
+                    map[key] = value
+                }
+            }
+
+            if (map.isNotEmpty()) {
+                com.bratai.assistant.text.Normalizer.setSynonyms(map)
+            }
+        } catch (e: Exception) {
+            // Остаётся дефолтный список в Normalizer.
+            android.util.Log.w("BRAT", "synonyms.json не прочитан: ${e.message}")
+        }
+    }
+
+    private fun loadClassifierWords() {
+
+        try {
+
+            val raw = assets.open("classifier_words.json").bufferedReader().use { it.readText() }
+
+            val obj = JsonCodec.parseObject(raw)
+
+            QuestionClassifier.commandVerbs = (obj["command_verbs"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            QuestionClassifier.commandNouns = (obj["command_nouns"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+            QuestionClassifier.questionWords = (obj["question_words"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+        } catch (e: Exception) {
+            // Дефолтные списки в классификаторе.
+        }
+    }
+
+    private fun loadSearchTriggers() {
+
+        try {
+
+            val raw = assets.open("triggers.json").bufferedReader().use { it.readText() }
+
+            val obj = JsonCodec.parseObject(raw)
+
+            SearchOffer.yesTriggers = (obj["yes"] as? List<*>)?.filterIsInstance<String>() ?: SearchOffer.yesTriggers
+            SearchOffer.noTriggers = (obj["no"] as? List<*>)?.filterIsInstance<String>() ?: SearchOffer.noTriggers
+        } catch (e: Exception) {
+            // Дефолтные списки в SearchOffer.
+        }
+    }
+
+    // Открыть поиск с чистым запросом: ACTION_WEB_SEARCH, иначе ya.ru.
+    private fun openSearch(query: String) {
+
+        val webSearch = Intent(android.app.SearchManager.QUERY.let {
+            Intent(Intent.ACTION_WEB_SEARCH)
+        }.let { it.action }, null).let { Intent(Intent.ACTION_WEB_SEARCH) }
+
+        try {
+
+            webSearch.putExtra(android.app.SearchManager.QUERY, query)
+
+            if (webSearch.resolveActivity(packageManager) != null) {
+                startActivity(webSearch)
+            } else {
+
+                val url = "https://ya.ru/search/?text=" +
+                    java.net.URLEncoder.encode(query, "UTF-8")
+
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+            }
+
+            status.text = "Открыл поиск"
+        } catch (e: Exception) {
+            status.text = "Поиск не открылся"
+        }
+    }
+    private var listeningActive = false
+
+    // Защита от эха: не слушать, пока сами говорим, и не принимать
+    // в качестве команды собственный только что произнесённый ответ.
+    private var suspendedForSpeech = false
+    private var lastSpokenPhrase = ""
+    private var lastSpeechDoneAt = 0L
+
+
+    private val speechWatchdog = Runnable {
+        if (suspendedForSpeech) {
+            suspendedForSpeech = false
+            lastSpeechDoneAt = System.currentTimeMillis()
+            mainScreen.setOrb(OrbState.IDLE)
+            resumeAfterSpeech()
+        }
+    }
+
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private lateinit var wakeButton: Button
+
+    private companion object {
+        const val KEY_NOTIFICATION_EXPLAINED = "notification_explained"
+        const val KEY_FAVORITE_CONTACTS = "favorite_contacts"
+        const val NOTIFICATIONS_PREFS = "brat_notifications"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        conversationContext.initialize(this)
+
+        conversationMemory = ConversationMemory(this)
+        longTermMemory = LongTermMemory(SharedPreferencesFactStorage(this))
+        understandingLog = UnderstandingLog(SharedPreferencesLogStorage(this))
+
+        androidTts = AndroidTtsEngine(this, { ready ->
+            if (!ready) {
+                status.text = "Русский голос недоступен"
+            }
+        }, { onSpeechDone() })
+
+        localTts = LocalTtsEngine(this, { ready ->
+            if (!ready) {
+                status.text = "Локальный голос недоступен, включу системный"
+            }
+        }, { onSpeechDone() })
+        musicController = MusicController(this)
+        volumeController = VolumeController(this)
+
+
+
+        executorRegistry = ExecutorRegistry(
+            listOf(
+                AppExecutor(this),
+                MusicExecutor(musicController, volumeController),
+                TimeExecutor(),
+                RepeatExecutor { previousPhrase },
+                SetAlarmExecutor(this) { note ->
+                    try {
+                        understandingLog.add(note, "Будильник", "MEDIUM")
+                    } catch (e: Exception) {
+                        android.util.Log.w("BRAT", "журнал будильника: ${e.message}")
+                    }
+                },
+                SetTimerExecutor(this),
+                UniversalAppExecutor(this),
+                SayTextExecutor(this),
+                SayVolumeExecutor(volumeController),
+                FlashlightExecutor(this),
+                IntentExecutor(this),
+                WebSearchExecutor(this),
+                ReadNotificationsExecutor(
+                    NotificationStore(
+                        SharedPreferencesLogStorage(this, NOTIFICATIONS_PREFS)
+                    )
+                ) { hasNotificationAccess() },
+                SummarizeUnreadExecutor(
+                    NotificationStore(
+                        SharedPreferencesLogStorage(this, NOTIFICATIONS_PREFS)
+                    ),
+                    { hasNotificationAccess() },
+                    { loadFavoriteContacts() }
+                ),
+                ClarifyExecutor(),
+                UnknownExecutor()
+            )
+        )
+
+        scenarioRunner = ScenarioRunner(executorRegistry)
+
+        mainScreen = MainScreen(
+            this,
+            object : MainScreen.Callbacks {
+
+                override fun onMicTap() {
+                    if (listeningActive) {
+                        stopListening()
+                    } else {
+                        startListening()
+                    }
+                }
+
+                override fun onMemory() {
+                    startActivity(
+                        Intent(this@MainActivity, MemoryScreen::class.java)
+                    )
+                }
+
+                override fun onJournal() {
+                    startActivity(
+                        Intent(this@MainActivity, UnderstandingLogScreen::class.java)
+                    )
+                }
+
+                override fun onEvents() {
+                    startActivity(
+                        Intent(this@MainActivity, NotificationsScreen::class.java)
+                    )
+                }
+
+                override fun onOffline() {
+                    startActivity(
+                        Intent(this@MainActivity, SpeechScreen::class.java)
+                    )
+                }
+
+                override fun onSettings() {
+                    startActivity(
+                        Intent(this@MainActivity, SpeechScreen::class.java)
+                    )
+                }
+
+
+
+                override fun onModelAction() {
+                    showModelDialog()
+                }
+
+                override fun onRecognitionSelected(modeOrdinal: Int) {
+
+                    // Резерв под PROMPT_V1_02: движок ещё не подключён, режим только сохраняем.
+                    getSharedPreferences("brat_settings", MODE_PRIVATE)
+                        .edit()
+                        .putInt("recognition_mode", modeOrdinal)
+                        .apply()
+
+                    mainScreen.setNetworkLabel(networkLabel())
+                }
+
+                override fun onNotThis() {
+                    currentLogId?.let { logId -> showCorrectionDialog(logId) }
+                }
+            }
+        )
+
+        status = mainScreen.statusLine
+        result = mainScreen.hintView
+        notThisButton = mainScreen.notThisButton
+
+        window.statusBarColor = Theme.BG
+        window.navigationBarColor = Theme.BG
+
+        setContentView(mainScreen.root)
+
+        // Уведомления: объяснение при первом запуске после обновления.
+        maybeShowNotificationExplanation()
+
+        // Движок речи (Sherpa-ONNX) подключается в PROMPT_V1_02.
+
+        // Q/A-память: отдельный файл, сид при первом запуске версии.
+        qaMemory = QaMemory(SharedPreferencesQaStorage(this))
+        seedQaMemory()
+
+        // Перечень умений: из assets/capabilities.json.
+        loadCapabilities()
+
+        // Синонимы-сленг: из assets/synonyms.json (одна точка для словаря и речи).
+        loadSynonyms()
+
+        // Классификатор вопросов и триггеры поиска: из assets.
+        loadClassifierWords()
+        loadSearchTriggers()
+
+        // Словарь команд: из assets/commands.json.
+        dictionaryParser = try {
+
+            val raw = assets.open("commands.json").bufferedReader().use { it.readText() }
+
+            val parsed = JsonCodec.parseArray(raw)
+
+            val entries = parsed.mapNotNull { element ->
+                (element as? Map<*, *>)?.let { obj ->
+                    val phrases = (obj["phrases"] as? List<*>)?.filterIsInstance<String>()
+                    val action = obj["action"] as? String
+                    val section = obj["section"] as? String ?: ""
+
+                    if (phrases.isNullOrEmpty() || action == null) null else {
+                        DictionaryParser.Entry(section, phrases, action)
+                    }
+                }
+            }
+
+            DictionaryParser(entries)
+        } catch (e: Exception) {
+            DictionaryParser(emptyList())
+        }
+    }
+
+    // Приём фразы от любого движка: облачный или локальный.
+    private fun onPhraseRecognized(phrase: String) {
+
+        consecutiveErrors = 0
+        listeningActive = false
+
+        // Ручной тап: фраза всегда валидна, окно диалога только открываем.
+        val stripped = WakeWordDetector.stripActivator(phrase)
+
+        if (stripped != null && stripped.isBlank()) {
+            // «Брат» без продолжения — короткое «Слушаю», без конвейера.
+            vibrate()
+            status.text = "Слушаю"
+            mainScreen.setOrb(OrbState.IDLE)
+            return
+        }
+
+        if (stripped != null) {
+            vibrate()
+        }
+
+        val spoken = if (stripped != null && stripped.isNotBlank()) stripped else phrase
+
+        conversationMemory.addUserMessage(spoken)
+        result.text = "Ты сказал: $spoken"
+        status.text = "Команда распознана"
+
+        previousPhrase = lastPhrase
+        lastPhrase = spoken
+
+        handlePhrase(spoken)
+
+        // Микрофон сам не включается: одно распознавание — один ответ.
+    }
+
+    private fun onErrorReceived(message: String) {
+
+        listeningActive = false
+
+        // Движок речи появится в PROMPT_V1_02; до этого — честный статус.
+        status.text = "Не расслышал. Попробуй ещё раз."
+        mainScreen.setPill(PillState.READY, false)
+        mainScreen.setOrb(OrbState.IDLE)
+
+    }
+
+    private fun handlePhrase(phrase: String) {
+
+        notThisButton.visibility = View.GONE
+
+
+        // Эхо: только что сами произнесли эту фразу — игнорируем
+        // на любом входе (микрофон Activity, wake-служба, поправки).
+        val sinceSpeech = System.currentTimeMillis() - lastSpeechDoneAt
+
+        if (sinceSpeech in 0..8000 && isEchoOfOwnAnswer(phrase)) {
+
+            status.text = "Эхо моего ответа — игнорирую"
+            mainScreen.setOrb(OrbState.IDLE)
+
+            return
+        }
+
+        // Предложение поиска живо? Фраза проверяется ПЕРВОЙ на триггер.
+        if (SearchOffer.isPending()) {
+
+            when (SearchOffer.decide(phrase)) {
+
+                SearchOffer.Decision.OPEN -> {
+
+                    val q = SearchOffer.cleanQuery()
+
+                    SearchOffer.clear()
+
+                    try {
+                        understandingLog.add("поиск: $q", "Предложение принято", "HIGH")
+                    } catch (e: Exception) {
+                    }
+
+                    openSearch(q)
+
+                    speak("Открыл поиск.")
+
+                    return
+                }
+
+                SearchOffer.Decision.DECLINE -> {
+
+                    SearchOffer.clear()
+                    SearchOffer.refusal()
+
+                    try {
+                        understandingLog.add("поиск: отказ", "Предложение отклонено", "LOW")
+                    } catch (e: Exception) {
+                    }
+
+                    status.text = "Не открываю"
+
+                    return
+                }
+
+                SearchOffer.Decision.NOT_A_TRIGGER -> {
+
+                    // Не залипаем: закрываем и обрабатываем обычно.
+                    SearchOffer.clear()
+                }
+            }
+        }
+
+        val conversationResponse = conversationManager.handleReply(phrase)
+
+        if (conversationResponse != null) {
+
+            when (conversationResponse) {
+
+                is ConversationResponse.Resolved -> {
+                    executeLogged(
+                        phrase = phrase,
+                        resolved = "Диалог (уточнение)",
+                        confidence = "MEDIUM",
+                        command = conversationResponse.command
+                    )
+                }
+
+                is ConversationResponse.QaOverwriteAnswer -> {
+                    handleQaOverwriteAnswer(conversationResponse.choice)
+                }
+
+                is ConversationResponse.ConfirmationAnswer -> {
+                    handleConfirmationAnswer(conversationResponse.confirmed)
+                }
+
+                is ConversationResponse.AskAgain -> {
+                    val logId = understandingLog.add(phrase, "Диалог (уточнение)", "MEDIUM")
+                    status.text = "Жду уточнения"
+                    speak(conversationResponse.question)
+                    showNotThis(logId)
+                }
+
+                ConversationResponse.Cancelled -> {
+                    val logId = understandingLog.add(phrase, "Диалог (отмена)", "HIGH")
+                    status.text = "Диалог отменён"
+                    speak("Хорошо, отменяю")
+                    showNotThis(logId)
+                }
+            }
+
+            return
+        }
+
+        // Сначала проверяем, есть ли новый факт.
+        // Q/A-память: занесение и удаление голосом — раньше фактов.
+        when (val qaCommand = QaEntryParser.parse(phrase)) {
+
+            is QaEntryParser.Command.Add -> {
+
+                val cleanQuestion = SearchOffer.cleanUp(qaCommand.question)
+
+                when (val qaResult = qaMemory.add(
+                    cleanQuestion,
+                    listOf(qaCommand.answer),
+                    phrase
+                )) {
+
+                    is QaMemory.QaResult.Added -> {
+                        status.text = "Запомнил пару"
+                        result.text = "На «${qaResult.fact.question}» отвечу: ${qaResult.fact.answers.first()}"
+                        speak("Запомнил. На вопрос «${qaResult.fact.question}» отвечу: ${qaResult.fact.answers.first()}")
+                    }
+
+                    is QaMemory.QaResult.Exists -> {
+
+                        conversationManager.startQaOverwrite(
+                            qaResult.fact,
+                            qaCommand.answer,
+                            phrase
+                        )
+
+                        status.text = "Такая пара уже есть"
+                        speak(
+                            "У меня уже есть: «${qaResult.fact.answers.first()}». " +
+                                "Заменить, добавить вариант или оставить?"
+                        )
+                    }
+                }
+
+                return
+            }
+
+            is QaEntryParser.Command.Delete -> {
+
+                val cleanQuestion = SearchOffer.cleanUp(qaCommand.question)
+
+                val removed = qaMemory.deleteByQuestion(cleanQuestion)
+
+                status.text = if (removed) "Пару удалил" else "Такой пары не было"
+
+                speak(if (removed) "Забыл, как отвечать." else "Такой пары в памяти не было.")
+
+                return
+            }
+
+            null -> {
+                // Не про Q/A — дальше.
+            }
+        }
+
+        val extractedFact = MemoryFactExtractor.extract(
+            phrase,
+            conversationContext
+        )
+
+        if (extractedFact != null) {
+
+            val factsToRemember =
+                listOf(extractedFact) + extractedFact.additionalFacts
+
+            factsToRemember.forEach { fact ->
+                longTermMemory.remember(
+                    key = fact.key,
+                    label = fact.label,
+                    value = fact.value,
+                    source = phrase
+                )
+            }
+
+            val logId = understandingLog.add(phrase, "Запоминание факта", "HIGH")
+
+            status.text = "Сохранил в долгосрочную память"
+
+            val rememberedDetails =
+                factsToRemember.joinToString(". ") { fact ->
+                    "${fact.label}: ${fact.value}"
+                }
+
+            speak("Запомнил. $rememberedDetails")
+
+            showNotThis(logId)
+
+            return
+        }
+
+        // Проверяем запрос к истории разговоров.
+        val memoryResponse =
+            MemoryQueryResolver.resolve(
+                phrase,
+                longTermMemory,
+                conversationContext
+            ) ?: getMemoryResponse(phrase)
+
+        if (memoryResponse != null) {
+
+            val logId = understandingLog.add(phrase, "Запрос к памяти", "HIGH")
+
+            status.text = "Вспоминаю наш разговор"
+
+            speak(
+                memoryResponse,
+                remember = false
+            )
+
+            showNotThis(logId)
+
+            return
+        }
+
+        // Сценарий из нескольких действий: пускаем через раннер.
+        val steps = ScenarioParser.parse(phrase)
+
+        if (steps.size > 1) {
+
+            val logId = understandingLog.add(
+                phrase,
+                "Сценарий (${steps.size} шага)",
+                "HIGH"
+            )
+
+            currentLogId = logId
+
+            val outcome = scenarioRunner.run(
+                steps,
+                askConfirmation = { step, remaining ->
+                    askScenarioConfirmation(step, remaining, logId)
+                },
+                report = { text -> speak(text, queueAdd = true) }
+            )
+
+            val executedIds = outcome.results
+                .mapNotNull { it.executorId }
+                .joinToString(",")
+
+            understandingLog.update(
+                logId,
+                if (outcome.paused) "ожидает подтверждения" else executedIds
+            )
+
+            if (!outcome.paused) {
+                showNotThis(logId)
+            }
+
+            return
+        }
+
+        // Обычная команда: разбор с деталями для журнала понимания.
+        val dispatched = CommandDispatcher.dispatchDetailed(phrase, dictionaryParser)
+
+        // Банк реплик: если команда не распознана, но фраза есть в банке —
+        // живой ответ случайным вариантом. Сначала динамический слой
+        // (время/дата/заряд/память), потом статичный.
+        if (dispatched.command is AssistantCommand.Unknown) {
+
+            val slots = buildDynamicSlots()
+
+            // «Что ты умеешь» — перечень по фактическим возможностям.
+            val normalizedPhrase = com.bratai.assistant.text.Normalizer.normalize(phrase)
+
+            if (Capabilities.isLoaded() &&
+                (normalizedPhrase.contains("что ты умеешь") ||
+                    normalizedPhrase.contains("что умеешь") ||
+                    normalizedPhrase.contains("что ты можешь"))
+            ) {
+
+                val long = normalizedPhrase.contains("подробнее")
+
+                val answer = if (long) {
+                    Capabilities.longAnswer()
+                } else {
+                    Capabilities.shortAnswer(hasNotificationAccess())
+                }
+
+                val logId = understandingLog.add(phrase, "Возможности", "HIGH")
+
+                understandingLog.update(logId, "capabilities")
+
+                status.text = "Возможности"
+                result.text = answer
+
+                speak(answer)
+
+                showNotThis(logId)
+
+                return
+            }
+
+            // Q/A-память: ПОСЛЕ команд, ПЕРЕД банком и поиском.
+            val qaFact = qaMemory.findByQuestion(phrase)
+
+            if (qaFact != null) {
+
+                val answer = qaMemory.randomAnswer(qaFact)
+
+                val logId = understandingLog.add(phrase, "qa: ${qaFact.question}", "HIGH")
+
+                understandingLog.update(logId, "qa")
+
+                status.text = "Ответ из памяти"
+                result.text = answer
+
+                speak(answer, remember = false)
+
+                showNotThis(logId)
+
+                return
+            }
+
+            val canned = DynamicPhrases.respond(phrase, slots)
+                ?: PhraseBank.respond(phrase)
+
+            if (canned != null) {
+
+                val logId = understandingLog.add(phrase, "Реплика", "HIGH")
+
+                understandingLog.update(logId, "phrases")
+
+                status.text = "Реплика"
+                result.text = canned
+
+                speak(canned)
+
+                showNotThis(logId)
+
+                return
+            }
+
+            // Неизвестное: вопрос на факты → предложить поиск (с антиспамом).
+            val type = QuestionClassifier.analyze(phrase)
+
+            val logId = understandingLog.add(phrase, "Unknown (${type.name})", "LOW")
+
+            if (type == QuestionClassifier.Type.FACTUAL && SearchOffer.canOffer()) {
+
+                val clean = SearchOffer.cleanUp(phrase)
+
+                SearchOffer.ask(clean)
+
+                val offer = factualOffers.random()
+
+                status.text = "Предложил поиск"
+                result.text = offer
+
+                speak(offer)
+
+                showNotThis(logId)
+
+                return
+            }
+
+            // Не FACTUAL или поиск молчит: честные варианты без «я услышал».
+            status.text = "Команда не распознана"
+            result.text = ""
+
+            val reply = unknownReplies.random()
+
+            // Если реплика сама предлагает поиск — состояние должно быть живым,
+            // иначе «открой» в ответ ни к чему не приведёт.
+            if (reply.contains("поиск") && SearchOffer.canOffer()) {
+                SearchOffer.ask(SearchOffer.cleanUp(phrase))
+            }
+
+            speak(reply)
+
+            return
+        }
+
+        if (dispatched.command is AssistantCommand.Clarify) {
+            conversationManager.startMusicClarification()
+        }
+
+        executeLogged(
+            phrase,
+            dispatched.resolved,
+            dispatched.confidence.name,
+            dispatched.command
+        )
+    }
+
+    // Выполнение через реестр с записью в журнал понимания.
+    private fun executeLogged(
+        phrase: String,
+        resolved: String,
+        confidence: String,
+        command: AssistantCommand
+    ) {
+
+        val logId = understandingLog.add(phrase, resolved, confidence)
+
+        val actionResult = executorRegistry.execute(
+            CommandDispatcher.toAction(command)
+        )
+
+        understandingLog.update(
+            logId,
+            if (actionResult.handled) actionResult.executorId else null
+        )
+
+        status.text = actionResult.status
+
+        when {
+            actionResult.spoken.isNotBlank() -> speak(actionResult.spoken)
+
+            !actionResult.handled ->
+                speak("Пока я не умею выполнять эту команду.")
+
+            // Молчаливое действие (открыл приложение) — сфера в покой.
+            else -> mainScreen.setOrb(OrbState.IDLE)
+        }
+
+        currentLogId = logId
+        notThisButton.visibility = View.VISIBLE
+    }
+
+    // Кнопка «Не то» привязывается к последней записи журнала.
+    private fun showNotThis(logId: Long) {
+        currentLogId = logId
+        notThisButton.visibility = View.VISIBLE
+    }
+
+    // Проверка доступа к уведомлениям: сервис должен быть включён системно.
+    private fun hasNotificationAccess(): Boolean {
+
+        val enabled = android.provider.Settings.Secure.getString(
+            contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+
+        return enabled.contains(packageName)
+    }
+
+    // Объяснение «зачем нужен доступ к уведомлениям» при первом запуске.
+    private fun maybeShowNotificationExplanation() {
+
+        if (hasNotificationAccess()) {
+            return
+        }
+
+        val preferences = getSharedPreferences("brat_settings", MODE_PRIVATE)
+
+        if (preferences.getBoolean(KEY_NOTIFICATION_EXPLAINED, false)) {
+            return
+        }
+
+        preferences.edit()
+            .putBoolean(KEY_NOTIFICATION_EXPLAINED, true)
+            .apply()
+
+        showNotificationExplanation(force = false)
+    }
+
+    private fun showNotificationExplanation(force: Boolean) {
+
+        if (!force && hasNotificationAccess()) {
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Доступ к уведомлениям")
+            .setMessage(
+                "BRAT нужен доступ к уведомлениям, чтобы отвечать на вопрос " +
+                "«что мне пришло» и «что важного». Всё читается на телефоне, " +
+                "ничего не отправляется наружу. Без доступа приложение работает как раньше."
+            )
+            .setPositiveButton("Дать доступ") { _, _ ->
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                )
+            }
+            .setNegativeButton("Позже", null)
+            .show()
+    }
+
+    // Контакты «избранного» для важности уведомлений: имена через запятую.
+    private fun loadFavoriteContacts(): List<String> {
+
+        val raw = getSharedPreferences("brat_settings", MODE_PRIVATE)
+            .getString(KEY_FAVORITE_CONTACTS, "") ?: ""
+
+        return raw.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    // Вопрос подтверждения перед действием без отмены.
+    private fun askScenarioConfirmation(
+        step: ScenarioStep,
+        remaining: List<ScenarioStep>,
+        logId: Long
+    ) {
+
+        pendingScenario = remaining
+        pendingScenarioLogId = logId
+
+        val question = when (val action = step.action) {
+
+            is Action.SetAlarm ->
+                "Поставить будильник на %02d:%02d?".format(
+                    action.hour,
+                    action.minute
+                )
+
+            is Action.SetTimer ->
+                "Запустить таймер?"
+
+            else -> "Подтверждаешь?"
+        }
+
+        conversationManager.startConfirmation(question)
+
+        status.text = "Жду подтверждения"
+
+        speak(question)
+    }
+
+    // Ответ «да/нет» на подтверждение: продолжаем цепочку или отменяем.
+    private fun handleQaOverwriteAnswer(
+        choice: ConversationResponse.QaOverwriteChoice
+    ) {
+
+        val (id, answer, source) = conversationManager.qaOverwriteData() ?: run {
+            status.text = "Отменил"
+            return
+        }
+
+        when (choice) {
+
+            ConversationResponse.QaOverwriteChoice.REPLACE -> {
+
+                qaMemory.replace(id, listOf(answer), source)
+
+                status.text = "Пару заменил"
+                speak("Заменил. Теперь отвечаю: $answer")
+            }
+
+            ConversationResponse.QaOverwriteChoice.ADD_VARIANT -> {
+
+                qaMemory.addVariant(id, answer, source)
+
+                status.text = "Вариант добавил"
+                speak("Добавил вариант.")
+            }
+
+            ConversationResponse.QaOverwriteChoice.KEEP -> {
+
+                status.text = "Оставил как было"
+                speak("Оставил как было.")
+            }
+        }
+    }
+
+    private fun handleConfirmationAnswer(confirmed: Boolean) {
+
+        val remaining = pendingScenario
+        val logId = pendingScenarioLogId
+
+        pendingScenario = null
+        pendingScenarioLogId = null
+
+        if (!confirmed || remaining == null || remaining.isEmpty()) {
+
+            status.text = "Отменил"
+            speak("Хорошо, не ставлю")
+
+            logId?.let { id -> showNotThis(id) }
+
+            return
+        }
+
+        val outcome = scenarioRunner.run(
+            remaining,
+            confirmedFirst = true,
+            askConfirmation = { step, stillRemaining ->
+                askScenarioConfirmation(
+                    step,
+                    stillRemaining,
+                    logId ?: -1L
+                )
+            },
+            report = { text -> speak(text, queueAdd = true) }
+        )
+
+        logId?.let { id ->
+
+            val executedIds = outcome.results
+                .mapNotNull { it.executorId }
+                .joinToString(",")
+
+            understandingLog.update(
+                id,
+                if (outcome.paused) "ожидает подтверждения" else executedIds
+            )
+
+            if (!outcome.paused) {
+                showNotThis(id)
+            }
+        }
+    }
+
+    // Диалог поправки: сохраняем в журнал и обрабатываем как обычную фразу.
+    private fun showCorrectionDialog(logId: Long) {
+
+        val input = EditText(this).apply {
+            hint = "как ты хотел сказать?"
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Не то")
+            .setView(input)
+            .setPositiveButton("Сказать заново") { _, _ ->
+
+                val correction = input.text.toString().trim()
+
+                if (correction.isNotEmpty()) {
+
+                    understandingLog.setCorrection(logId, correction)
+
+                    // Отменяем текущий ответ, чтобы не задвоить озвучку.
+                    androidTts.stop()
+                    localTts.stop()
+
+                    conversationMemory.addUserMessage(correction)
+                    result.text = "Ты сказал: $correction"
+
+                    previousPhrase = lastPhrase
+                    lastPhrase = correction
+
+                    handlePhrase(correction)
+                }
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun getMemoryResponse(phrase: String): String? {
+
+        val text = phrase
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .removePrefix("брат ")
+            .trim()
+
+        val memoryQuestions = listOf(
+            "что мы обсуждали",
+            "что обсуждали",
+            "о чем мы говорили",
+            "о чем мы общались",
+            "о чем был разговор",
+            "о чем был последний разговор",
+            "что было в разговоре",
+            "напомни наш разговор",
+            "напомни последний разговор",
+            "последний разговор"
+        )
+
+        val isMemoryQuestion = memoryQuestions.any {
+            text.contains(it)
+        }
+
+        if (!isMemoryQuestion) {
+            return null
+        }
+
+        val history = conversationMemory.getRecentHistory()
+
+        // Убираем текущий вопрос из истории.
+        val previousHistory =
+            if (
+                history.lastOrNull()?.role == ConversationRole.USER &&
+                history.lastOrNull()?.text == phrase
+            ) {
+                history.dropLast(1)
+            } else {
+                history
+            }
+
+        if (previousHistory.isEmpty()) {
+            return "Мы ещё ничего не обсуждали. Наша история пока пуста."
+        }
+
+        val recentEntries = previousHistory.takeLast(6)
+
+        val rememberedMessages = recentEntries.mapNotNull { entry ->
+
+            when (entry.role) {
+
+                ConversationRole.USER ->
+                    "Ты сказал: ${entry.text}"
+
+                ConversationRole.ASSISTANT ->
+                    "Я ответил: ${entry.text}"
+            }
+        }
+
+        if (rememberedMessages.isEmpty()) {
+            return "Пока мне нечего вспомнить."
+        }
+
+        return "Вот о чём мы говорили. " +
+            rememberedMessages.joinToString(". ")
+    }
+
+    // Старые три режима → один тумблер. «Постоянно» → включаем сразу,
+    // «на экране» → один раз спрашиваем.
+
+    private fun startListening() {
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                requestCode
+            )
+            return
+        }
+
+        // Движок распознавания (Sherpa-ONNX) подключается в PROMPT_V1_02.
+        status.text = "Движок речи подключается в PROMPT_V1_02"
+        mainScreen.setPill(PillState.READY, false)
+        mainScreen.setOrb(OrbState.IDLE)
+    }
+
+    private fun stopListening() {
+
+        listeningActive = false
+        cancelPendingListen()
+
+        status.text = "Остановил"
+    }
+
+    private fun currentVoiceMode(): VoiceMode {
+        return VoiceMode.fromNumber(
+            getSharedPreferences("brat_settings", MODE_PRIVATE)
+                .getInt("voice_mode", VoiceMode.DEFAULT)
+        )
+    }
+
+    private fun networkLabel(): String {
+
+        return try {
+            val manager = getSystemService(android.net.ConnectivityManager::class.java)
+
+            val network = manager?.activeNetwork ?: return NetworkLabel.NONE
+
+            val capabilities = manager.getNetworkCapabilities(network)
+                ?: return NetworkLabel.BAD
+
+            NetworkLabel.label(
+                capabilities.hasCapability(
+                    android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
+                ),
+                capabilities.hasCapability(
+                    android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
+                )
+            )
+        } catch (e: Exception) {
+            NetworkLabel.NONE
+        }
+    }
+
+    // Цикл «только на экране»: перезапуск распознавания с паузой.
+
+    private fun cancelPendingListen() {
+        mainHandler.removeCallbacks(speechWatchdog)
+    }
+
+    private fun vibrate() {
+
+        @Suppress("DEPRECATION")
+        val vibrator = getSystemService(VIBRATOR_SERVICE) as android.os.Vibrator
+
+        vibrator.vibrate(
+            android.os.VibrationEffect.createOneShot(
+                120,
+                android.os.VibrationEffect.DEFAULT_AMPLITUDE
+            )
+        )
+    }
+
+    // Команда с активатором: убираем «брат» и ведём как обычную фразу.
+    private fun handleWakeCommand(phrase: String) {
+
+        val command = WakeWordDetector.stripActivator(phrase) ?: return
+
+        val spoken = if (command.isBlank()) phrase else command
+
+        result.text = "Ты сказал: $spoken"
+        status.text = "Команда распознана"
+        previousPhrase = lastPhrase
+        lastPhrase = spoken
+
+        conversationMemory.addUserMessage(spoken)
+
+        handlePhrase(spoken)
+
+        // Непрерывный цикл живёт в службе.
+    }
+
+    // Настройка прослушивания: три состояния.
+
+
+
+    private fun speak(
+        text: String,
+        remember: Boolean = true,
+        queueAdd: Boolean = false
+    ) {
+
+        if (remember) {
+            conversationMemory.addAssistantMessage(text)
+        }
+
+        val engine = if (currentVoiceMode() == VoiceMode.LOCAL) localTts else androidTts
+
+        lastSpokenPhrase = text
+
+        // Пока говорим — микрофон молчит, иначе услышим сами себя.
+        if (listeningActive) {
+            cancelPendingListen()
+            suspendedForSpeech = true
+            listeningActive = false
+
+            // Страховка: если TTS не начнёт/не закончит (сеть отвалилась),
+            // микрофон всё равно вернётся через 10 секунд.
+            mainHandler.removeCallbacks(speechWatchdog)
+            mainHandler.postDelayed(speechWatchdog, 10000)
+        }
+
+        if (engine.isReady()) {
+            mainScreen.setOrb(OrbState.SPEAKING)
+            engine.speak(text, queueAdd)
+        } else if (androidTts.isReady()) {
+            mainScreen.setOrb(OrbState.SPEAKING)
+            androidTts.speak(text, queueAdd)
+        } else {
+            status.text = "Голос недоступен"
+            mainScreen.setOrb(OrbState.IDLE)
+            resumeAfterSpeech()
+        }
+    }
+
+    // Слоты для динамических реплик: только то, что доступно без сети.
+    private fun buildDynamicSlots(): Map<String, String> {
+
+        val slots = HashMap<String, String>()
+
+        val (timeKey, timeValue) = DynamicPhrases.slotTime(
+            java.time.LocalTime.now().format(
+                java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+            )
+        )
+
+        slots[timeKey] = timeValue
+
+        val (dateKey, dateValue) = DynamicPhrases.slotDate(
+            java.text.SimpleDateFormat("d MMMM, EEEE", DynamicPhrases.ruLocale())
+                .format(java.util.Date())
+        )
+
+        slots[dateKey] = dateValue
+
+        try {
+            val batteryManager = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
+
+            val percent = batteryManager.getIntProperty(
+                android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY
+            )
+
+            if (percent > 0) {
+                val (batteryKey, batteryValue) = DynamicPhrases.slotBattery(percent)
+
+                slots[batteryKey] = batteryValue
+            }
+        } catch (e: Exception) {
+            // Заряд недоступен — слот просто не заполнен.
+        }
+
+        val (factsKey, factsValue) = DynamicPhrases.slotFacts(longTermMemory.getAll().size)
+
+        slots[factsKey] = factsValue
+
+        return slots
+    }
+
+    // Голос закончился — сфера в покой, прослушивание возобновляется.
+    private fun onSpeechDone() {
+
+        runOnUiThread {
+            mainHandler.removeCallbacks(speechWatchdog)
+            suspendedForSpeech = false
+            lastSpeechDoneAt = System.currentTimeMillis()
+
+            mainScreen.setOrb(OrbState.IDLE)
+
+            if (!listeningActive) {
+                mainScreen.setPill(PillState.READY, false)
+            }
+
+            resumeAfterSpeech()
+        }
+    }
+
+    // Эхо? Фраза совпадает с фрагментом только что произнесённого ответа.
+    private fun isEchoOfOwnAnswer(phrase: String): Boolean {
+
+        val said = phrase.trim().lowercase()
+
+        if (said.length < 4) {
+            return false
+        }
+
+        if (said.contains("я услышал") || said.contains("не умею выполнять")) {
+            return true
+        }
+
+        if (lastSpokenPhrase.length < 12) {
+            return false
+        }
+
+        val spoken = lastSpokenPhrase.lowercase()
+
+        return spoken.contains(said) || said.contains(spoken)
+    }
+
+    // Разбудить службу прослушивания (после эха или речи).
+
+    private fun resumeAfterSpeech() {
+
+        if (!suspendedForSpeech) {
+            return
+        }
+
+        suspendedForSpeech = false
+
+        // Микрофон включается с задержкой: гасим хвост речи и реверберацию.
+    }
+
+    // Пул runnable'ов (маркер)
+
+    // Модель офлайна: качается на экране «Голос» (загрузчик — PROMPT_V1_02).
+    private fun showModelDialog() {
+        startActivity(Intent(this, SpeechScreen::class.java))
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(
+            requestCode,
+            permissions,
+            grantResults
+        )
+
+        if (
+            requestCode == this.requestCode &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            startListening()
+        } else {
+            status.text = "Нужен доступ к микрофону"
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mainScreen.onResumeAnimations()
+        refreshMainCard()
+    }
+
+    override fun onPause() {
+        mainScreen.onPauseAnimations()
+        super.onPause()
+    }
+
+    // Счётчики ярлыков и состояние карточки — из существующих хранилищ.
+    private fun refreshMainCard() {
+
+        val facts = longTermMemory.getAll().size
+        val phrases = understandingLog.size()
+
+        val store = NotificationStore(
+            SharedPreferencesLogStorage(this, NOTIFICATIONS_PREFS)
+        )
+
+        val since = System.currentTimeMillis() - SummarizeUnreadExecutor.WINDOW_MS
+
+        val events = store.recent(NotificationStore.LIMIT).count {
+            it.timestamp >= since &&
+                NotificationParser.isImportant(it, loadFavoriteContacts())
+        }
+
+        mainScreen.setCounters(facts, phrases, events)
+        mainScreen.setOfflineTile(false)
+
+
+        mainScreen.setNetworkLabel(networkLabel())
+
+        mainScreen.setModelRow("STT-модель не скачана · экран «Голос»", "Открыть")
+    }
+
+    override fun onDestroy() {
+        androidTts.shutdown()
+        localTts.shutdown()
+        super.onDestroy()
+    }
+}
