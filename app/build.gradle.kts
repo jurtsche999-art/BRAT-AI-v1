@@ -42,6 +42,6 @@ android {
 dependencies {
     testImplementation("junit:junit:4.13.2")
 
-    // v1: движок речи меняется на Sherpa-ONNX (AAR подключается в PROMPT_V1_02).
-    // Vosk из v0 сюда НЕ переносится.
+    // v1: движок речи — Sherpa-ONNX (AAR файлом, не из Maven). Vosk из v0 не переносится.
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
 }

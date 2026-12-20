@@ -14,6 +14,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.speech.RecognitionMode
+import com.bratai.assistant.speech.sherpa.SherpaModelManager
+import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.VoiceMode
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.components.RowIcon
@@ -24,6 +26,10 @@ import com.bratai.assistant.ui.theme.Theme
 // модель офлайн (скачать/удалить) и проверка офлайна.
 class SpeechScreen : Activity() {
 
+    private lateinit var modelManager: SherpaModelManager
+
+    private var sherpaEngine: SherpaRecognizerEngine? = null
+
     private lateinit var statusView: TextView
     private lateinit var modelButton: AccentButton
     private lateinit var modelSubtitle: TextView
@@ -32,6 +38,8 @@ class SpeechScreen : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        modelManager = SherpaModelManager(this)
 
         window.statusBarColor = Color.rgb(10, 11, 13)
         window.navigationBarColor = Color.rgb(10, 11, 13)
@@ -110,7 +118,7 @@ class SpeechScreen : Activity() {
 
         modelTexts.addView(
             TextView(this).apply {
-                text = "STT-модель (Sherpa-ONNX)"
+                text = "Модель распознавания (Sherpa-ONNX)"
                 textSize = 15f
                 setTextColor(Theme.TEXT)
             }
@@ -158,8 +166,8 @@ class SpeechScreen : Activity() {
         // Подсказка: какая модель нужна и где взять.
         root.addView(
             TextView(this).apply {
-                text = "STT-модель (Sherpa-ONNX, ~95 МБ) подключается в PROMPT_V1_02.\n" +
-                    "До этого офлайн-распознавание недоступно, работают онлайн-режимы."
+                text = "Нужна модель: zipformer-small-ru, 5 файлов, ~95 МБ.\n" +
+                    "Кнопка «Скачать» тянет их напрямую; «Установить из папки» берёт файлы с телефона."
                 textSize = 12.5f
                 setTextColor(Theme.TEXT_SECONDARY)
                 setPadding(0, dp(10f), 0, 0)
@@ -174,7 +182,7 @@ class SpeechScreen : Activity() {
                 .apply { topMargin = dp(8f) }
         )
 
-        root.addView(sectionLabel("Только команды", topMargin = 18))
+        root.addView(sectionLabel("Распознавание", topMargin = 18))
 
         val commandsCard = card()
         val commandsRow = row()
@@ -183,7 +191,7 @@ class SpeechScreen : Activity() {
 
         commandsRow.addView(
             TextView(this).apply {
-                text = "Только команды (быстро)"
+                text = "Распознавание: потоковое"
                 textSize = 15f
                 setTextColor(Theme.TEXT)
             },
@@ -191,26 +199,6 @@ class SpeechScreen : Activity() {
                 .apply { marginStart = dp(14f) }
         )
 
-        val commandsToggle = AccentButton(this, if (commandsOnly()) "Вкл" else "Выкл").apply {
-            onTap = {
-
-                val prefs = getSharedPreferences("brat_settings", MODE_PRIVATE)
-
-                val next = !commandsOnly()
-
-                prefs.edit().putBoolean("stt_commands_only", next).apply()
-
-                setLabel(if (next) "Вкл" else "Выкл")
-
-                statusView.text = if (next) {
-                    "Второй проход отключён: свободные фразы не распознаются"
-                } else {
-                    "Второй проход включён"
-                }
-            }
-        }
-
-        commandsRow.addView(commandsToggle)
         commandsCard.addView(commandsRow)
         root.addView(commandsCard)
 
@@ -281,11 +269,6 @@ scroll.fitsSystemWindows = true
         voiceSegment.select(currentVoiceMode().ordinal, notify = false)
     }
 
-    private fun commandsOnly(): Boolean {
-        return getSharedPreferences("brat_settings", MODE_PRIVATE)
-            .getBoolean("stt_commands_only", false)
-    }
-
     private fun currentRecognitionMode(): RecognitionMode {
         return RecognitionMode.fromNumber(
             getSharedPreferences("brat_settings", MODE_PRIVATE)
@@ -301,32 +284,162 @@ scroll.fitsSystemWindows = true
     }
 
     private fun refreshModelRow() {
-        modelSubtitle.text = "STT-модель: подключается в PROMPT_V1_02"
-        modelButton.setLabel("Недоступно")
+
+        if (modelManager.isModelReady()) {
+            modelSubtitle.text = "Скачана: " + modelManager.sizeText()
+            modelButton.setLabel("Удалить")
+        } else {
+            modelSubtitle.text = "~95 МБ · не скачана"
+            modelButton.setLabel("Скачать")
+        }
     }
 
     private fun onModelButton() {
-        statusView.text = "STT-модель (Sherpa-ONNX) подключается в PROMPT_V1_02"
+
+        if (modelManager.isModelReady()) {
+
+            AlertDialog.Builder(this)
+                .setTitle("Удалить модель?")
+                .setMessage("Распознавание перестанет работать, пока не скачаешь заново.")
+                .setPositiveButton("Удалить") { _, _ ->
+
+                    sherpaEngine?.releaseModel()
+                    sherpaEngine = null
+                    modelManager.deleteModel()
+                    statusView.text = "Модель удалена"
+                    refreshModelRow()
+                }
+                .setNegativeButton("Отмена", null)
+                .show()
+
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            statusView.text = "Сначала дай доступ к микрофону"
+            return
+        }
+
+        statusView.text = "Скачиваю..."
+
+        modelManager.download(
+            onProgress = { percent ->
+                runOnUiThread {
+                    statusView.text = if (percent >= 0) {
+                        "Скачиваю: $percent%"
+                    } else {
+                        "Скачиваю: ${-percent} МБ"
+                    }
+                }
+            },
+            onDone = { ok, message ->
+                runOnUiThread {
+                    statusView.text = message
+                    refreshModelRow()
+                }
+            }
+        )
     }
 
-    // Одна фраза через локальный движок, без сети.
+    // Одна фраза через Sherpa, без сети.
     private fun onCheckOffline() {
-        statusView.text = "STT-модель подключается в PROMPT_V1_02"
+
+        if (!modelManager.isModelReady()) {
+            statusView.text = "Сначала скачай модель"
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            statusView.text = "Нужен доступ к микрофону"
+            requestPermissions(
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                101
+            )
+            return
+        }
+
+        val engine = sherpaEngine ?: SherpaRecognizerEngine(this).also {
+            it.loadModel()
+            sherpaEngine = it
+        }
+
+        if (!engine.isAvailable()) {
+            statusView.text = "Модель не открылась"
+            return
+        }
+
+        statusView.text = "Скажи что-нибудь (интернет не нужен)"
+
+        engine.startListening(
+            onPartial = { partial ->
+                runOnUiThread {
+                    statusView.text = "Слышу: $partial"
+                }
+            },
+            onFinal = { phrase ->
+                runOnUiThread {
+                    statusView.text = "Sherpa распознал: $phrase"
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    statusView.text = "Проверка: $message"
+                }
+            }
+        )
     }
 
+    // SAF: пользователь выбирает папку с 5 файлами модели.
     private fun pickModelFile() {
-        statusView.text = "Импорт STT-модели подключается в PROMPT_V1_02"
+
+        val intent = android.content.Intent(
+            android.content.Intent.ACTION_OPEN_DOCUMENT_TREE
+        )
+
+        startActivityForResult(
+            android.content.Intent.createChooser(intent, "Выбери папку с файлами модели"),
+            REQUEST_PICK_MODEL
+        )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode != REQUEST_PICK_MODEL || resultCode != RESULT_OK || data?.data == null) {
+            return
+        }
+
+        statusView.text = "Копирую файлы модели..."
+
+        modelManager.importFromTree(data.data!!) { ok, message ->
+            runOnUiThread {
+                statusView.text = message
+                refreshModelRow()
+            }
+        }
     }
 
     private fun copyModelLink() {
-        statusView.text = "Ссылки на модели появятся в PROMPT_V1_02"
+
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+
+        clipboard.setPrimaryClip(
+            android.content.ClipData.newPlainText(
+                "Модель для BRAT",
+                MODEL_PAGE
+            )
+        )
+
+        statusView.text = "Ссылка скопирована — открой на компьютере"
     }
 
     override fun onDestroy() {
+        sherpaEngine?.releaseModel()
+        sherpaEngine = null
         super.onDestroy()
     }
 
@@ -379,6 +492,8 @@ scroll.fitsSystemWindows = true
     }
 
     private companion object {
-        const val REQUEST_PICK_MODEL = 7101
+        private const val REQUEST_PICK_MODEL = 7101
+        private const val MODEL_PAGE =
+            "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16"
     }
 }

@@ -20,8 +20,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Generate dictionary
-        run: python3 tools/gen_commands.py
+      - name: Generate dictionary and hotwords
+        run: |
+          python3 tools/gen_commands.py
+          python3 tools/gen_hotwords.py
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5

@@ -35,6 +35,8 @@ import com.bratai.assistant.action.UnknownExecutor
 import com.bratai.assistant.notifications.NotificationStore
 import com.bratai.assistant.speech.AndroidTtsEngine
 import com.bratai.assistant.speech.LocalTtsEngine
+import com.bratai.assistant.speech.sherpa.SherpaModelManager
+import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.VoiceMode
 import com.bratai.assistant.scenario.ScenarioParser
 import com.bratai.assistant.scenario.ScenarioRunner
@@ -56,6 +58,8 @@ import com.bratai.assistant.query.SearchOffer
 
 class MainActivity : Activity() {
 
+    private lateinit var sherpaEngine: SherpaRecognizerEngine
+    private lateinit var sherpaModels: SherpaModelManager
     private lateinit var androidTts: AndroidTtsEngine
     private lateinit var localTts: LocalTtsEngine
 
@@ -289,6 +293,8 @@ class MainActivity : Activity() {
         longTermMemory = LongTermMemory(SharedPreferencesFactStorage(this))
         understandingLog = UnderstandingLog(SharedPreferencesLogStorage(this))
 
+        sherpaModels = SherpaModelManager(this)
+        sherpaEngine = SherpaRecognizerEngine(this)
         androidTts = AndroidTtsEngine(this, { ready ->
             if (!ready) {
                 status.text = "Русский голос недоступен"
@@ -421,7 +427,10 @@ class MainActivity : Activity() {
         // Уведомления: объяснение при первом запуске после обновления.
         maybeShowNotificationExplanation()
 
-        // Движок речи (Sherpa-ONNX) подключается в PROMPT_V1_02.
+        // Модель Sherpa уже скачана — поднимаем движок сразу.
+        if (sherpaModels.isModelReady()) {
+            sherpaEngine.loadModel()
+        }
 
         // Q/A-память: отдельный файл, сид при первом запуске версии.
         qaMemory = QaMemory(SharedPreferencesQaStorage(this))
@@ -501,7 +510,7 @@ class MainActivity : Activity() {
 
         listeningActive = false
 
-        // Движок речи появится в PROMPT_V1_02; до этого — честный статус.
+        // Движок один — Sherpa; ошибка означает, что фраза не распознана.
         status.text = "Не расслышал. Попробуй ещё раз."
         mainScreen.setPill(PillState.READY, false)
         mainScreen.setOrb(OrbState.IDLE)
@@ -1238,18 +1247,44 @@ class MainActivity : Activity() {
             return
         }
 
-        // Движок распознавания (Sherpa-ONNX) подключается в PROMPT_V1_02.
-        status.text = "Движок речи подключается в PROMPT_V1_02"
-        mainScreen.setPill(PillState.READY, false)
-        mainScreen.setOrb(OrbState.IDLE)
+        // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
+        if (!offlineReady()) {
+            status.text = "Нужна модель распознавания — экран «Голос»"
+            mainScreen.setPill(PillState.READY, false)
+            mainScreen.setOrb(OrbState.IDLE)
+            return
+        }
+
+        sherpaEngine.startListening(
+            onPartial = { partial ->
+                runOnUiThread { result.text = partial }
+            },
+            onFinal = { phrase -> runOnUiThread { onPhraseRecognized(phrase) } },
+            onError = { message -> runOnUiThread { onErrorReceived(message) } }
+        )
+
+        listeningActive = true
+        status.text = "Слушаю тебя..."
+        mainScreen.setPill(PillState.LISTENING, false)
+        mainScreen.setOrb(OrbState.LISTENING)
     }
 
     private fun stopListening() {
+
+        sherpaEngine.stop()
 
         listeningActive = false
         cancelPendingListen()
 
         status.text = "Остановил"
+    }
+
+    // Офлайн-модель Sherpa: скачана → движок поднимается.
+    private fun offlineReady(): Boolean {
+
+        if (!sherpaModels.isModelReady()) return false
+
+        return sherpaEngine.loadModel()
     }
 
     private fun currentVoiceMode(): VoiceMode {
@@ -1340,6 +1375,7 @@ class MainActivity : Activity() {
 
         // Пока говорим — микрофон молчит, иначе услышим сами себя.
         if (listeningActive) {
+            sherpaEngine.stop()
             cancelPendingListen()
             suspendedForSpeech = true
             listeningActive = false
@@ -1461,7 +1497,7 @@ class MainActivity : Activity() {
 
     // Пул runnable'ов (маркер)
 
-    // Модель офлайна: качается на экране «Голос» (загрузчик — PROMPT_V1_02).
+    // Модель офлайна качается на экране «Голос».
     private fun showModelDialog() {
         startActivity(Intent(this, SpeechScreen::class.java))
     }
@@ -1517,15 +1553,20 @@ class MainActivity : Activity() {
         }
 
         mainScreen.setCounters(facts, phrases, events)
-        mainScreen.setOfflineTile(false)
+        mainScreen.setOfflineTile(sherpaModels.isModelReady())
 
 
         mainScreen.setNetworkLabel(networkLabel())
 
-        mainScreen.setModelRow("STT-модель не скачана · экран «Голос»", "Открыть")
+        if (sherpaModels.isModelReady()) {
+            mainScreen.setModelRow("Модель: " + sherpaModels.sizeText(), "Открыть")
+        } else {
+            mainScreen.setModelRow("STT-модель не скачана · экран «Голос»", "Открыть")
+        }
     }
 
     override fun onDestroy() {
+        sherpaEngine.releaseModel()
         androidTts.shutdown()
         localTts.shutdown()
         super.onDestroy()

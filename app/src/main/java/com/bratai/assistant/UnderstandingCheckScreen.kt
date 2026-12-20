@@ -11,12 +11,18 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.bratai.assistant.speech.sherpa.SherpaModelManager
+import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.ui.theme.Theme
 
 // Экран «Проверка понимания»: 30 эталонных фраз. Тап по фразе →
 // локальное распознавание (двухпроходное) → показ результата и прохода.
 // Каждый результат пишется в журнал понимания с пометкой прохода.
 class UnderstandingCheckScreen : Activity() {
+
+    private lateinit var modelManager: SherpaModelManager
+
+    private lateinit var sherpaEngine: SherpaRecognizerEngine
 
     private lateinit var statusView: TextView
 
@@ -27,6 +33,9 @@ class UnderstandingCheckScreen : Activity() {
 
         window.statusBarColor = Theme.BG
         window.navigationBarColor = Theme.BG
+
+        modelManager = SherpaModelManager(this)
+        sherpaEngine = SherpaRecognizerEngine(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -46,7 +55,7 @@ class UnderstandingCheckScreen : Activity() {
 
         root.addView(
             TextView(this).apply {
-                text = "Тапни фразу и произнеси её. Покажу, что услышал и каким проходом."
+                text = "Тапни фразу и произнеси её. Покажу, что услышал Sherpa."
                 textSize = 13f
                 setTextColor(Theme.TEXT_SECONDARY)
                 setPadding(0, 0, 0, dp(12))
@@ -128,9 +137,67 @@ class UnderstandingCheckScreen : Activity() {
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    // Движок распознавания подключается в PROMPT_V1_02.
     private fun checkPhrase(phrase: String, number: Int) {
-        statusView.text = "$number. Движок распознавания подключается в PROMPT_V1_02"
+
+        if (busy) {
+            statusView.text = "Дождись окончания проверки"
+            return
+        }
+
+        if (!modelManager.isModelReady()) {
+            statusView.text = "Сначала скачай модель на экране «Голос»"
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            statusView.text = "Нужен доступ к микрофону"
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 201)
+            return
+        }
+
+        if (!sherpaEngine.loadModel()) {
+            statusView.text = "Модель не открылась"
+            return
+        }
+
+        busy = true
+
+        statusView.text = "$number. Слушаю: \"$phrase\""
+
+        sherpaEngine.startListening(
+            onPartial = { partial ->
+                runOnUiThread {
+                    statusView.text = "$number. Слышу: $partial"
+                }
+            },
+            onFinal = { recognized ->
+                runOnUiThread {
+
+                    busy = false
+
+                    statusView.text = "$number. Услышал: \"$recognized\" (sherpa)"
+
+                    try {
+                        UnderstandingLog(SharedPreferencesLogStorage(this))
+                            .add(
+                                "проверка[$number]: $phrase",
+                                recognized,
+                                "sherpa"
+                            )
+                    } catch (e: Exception) {
+                        android.util.Log.w("BRAT", "журнал проверки: ${e.message}")
+                    }
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    busy = false
+                    statusView.text = "$number. $message"
+                }
+            }
+        )
     }
 
     private fun dp(value: Int): Int {
@@ -139,6 +206,7 @@ class UnderstandingCheckScreen : Activity() {
 
 
     override fun onDestroy() {
+        sherpaEngine.releaseModel()
         super.onDestroy()
     }
 
