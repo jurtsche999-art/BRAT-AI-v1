@@ -1,0 +1,43 @@
+[
+ {
+  "id": "dmitri",
+  "title": "Дмитрий (в приложении)",
+  "bundled": true,
+  "sampleRate": 22050,
+  "sizeBytes": 72607020,
+  "modelUrl": "",
+  "tokensUrl": "",
+  "sha256": "",
+  "note": "голос в APK: assets/piper/dmitri, архив vits-piper-ru_RU-dmitri-medium.tar.bz2 67188551 Б, sha256 c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660"
+ },
+ {
+  "id": "irina",
+  "title": "Ирина",
+  "bundled": false,
+  "sampleRate": 22050,
+  "sizeBytes": 63201422,
+  "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium/resolve/main/ru_RU-irina-medium.onnx",
+  "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium/resolve/main/tokens.txt",
+  "sha256": ""
+ },
+ {
+  "id": "ruslan",
+  "title": "Руслан",
+  "bundled": false,
+  "sampleRate": 22050,
+  "sizeBytes": 63201422,
+  "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-ruslan-medium/resolve/main/ru_RU-ruslan-medium.onnx",
+  "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-ruslan-medium/resolve/main/tokens.txt",
+  "sha256": ""
+ },
+ {
+  "id": "denis",
+  "title": "Денис",
+  "bundled": false,
+  "sampleRate": 22050,
+  "sizeBytes": 63201422,
+  "modelUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium/resolve/main/ru_RU-denis-medium.onnx",
+  "tokensUrl": "https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium/resolve/main/tokens.txt",
+  "sha256": ""
+ }
+]

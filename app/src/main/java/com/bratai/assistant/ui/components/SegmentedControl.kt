@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.bratai.assistant.ui.theme.Dimens
@@ -14,10 +13,12 @@ import com.bratai.assistant.ui.theme.Theme
 // текст #F0DCC0 полужирный.
 class SegmentedControl(
     context: Context,
-    private val labels: List<String>
+    labels: List<String>
 ) : LinearLayout(context) {
 
     private val segmentViews = ArrayList<TextView>()
+
+    private var items: List<String> = labels
 
     var selected = 0
         private set
@@ -37,7 +38,27 @@ class SegmentedControl(
         setBackground(container)
         setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
 
-        labels.forEachIndexed { index, label ->
+        addSegments(items)
+    }
+
+    // Список подписей можно сменить (например, у голосов свой набор).
+    fun setItems(newLabels: List<String>) {
+
+        if (newLabels == items) return
+
+        items = newLabels
+
+        segmentViews.clear()
+        removeAllViews()
+
+        if (selected !in items.indices) selected = 0
+
+        addSegments(items)
+    }
+
+    private fun addSegments(list: List<String>) {
+
+        list.forEachIndexed { index, label ->
 
             val segment = TextView(context).apply {
                 text = label
@@ -65,7 +86,7 @@ class SegmentedControl(
 
     fun select(index: Int, notify: Boolean) {
 
-        if (index !in labels.indices) return
+        if (index !in items.indices) return
 
         selected = index
         render()

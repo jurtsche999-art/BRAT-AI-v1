@@ -14,9 +14,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.speech.RecognitionMode
+import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
-import com.bratai.assistant.speech.VoiceMode
+import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.components.RowIcon
 import com.bratai.assistant.ui.components.SegmentedControl
@@ -36,10 +37,20 @@ class SpeechScreen : Activity() {
     private lateinit var recognitionSegment: SegmentedControl
     private lateinit var voiceSegment: SegmentedControl
 
+    private lateinit var voiceRepository: VoiceRepository
+
+    private lateinit var voiceSubtitle: TextView
+
+    private lateinit var piperTts: PiperTtsEngine
+
+    private lateinit var voiceCard: LinearLayout
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         modelManager = SherpaModelManager(this)
+        voiceRepository = VoiceRepository(this)
+        piperTts = PiperTtsEngine(this, voiceRepository)
 
         window.statusBarColor = Color.rgb(10, 11, 13)
         window.navigationBarColor = Color.rgb(10, 11, 13)
@@ -81,22 +92,46 @@ class SpeechScreen : Activity() {
 
         root.addView(sectionLabel("Голос", topMargin = 18))
 
-        voiceSegment = SegmentedControl(this, listOf("Системный", "Локальный")).apply {
-            select(currentVoiceMode().ordinal, notify = false)
-            onSelected = { index ->
+        voiceCard = card()
+        val voiceRow = row()
 
-                val mode = VoiceMode.entries[index]
+        voiceRow.addView(RowIcon(this, R.drawable.ic_speaker), rowIconParams())
 
-                getSharedPreferences("brat_settings", MODE_PRIVATE)
-                    .edit()
-                    .putInt("voice_mode", VoiceMode.toNumber(mode))
-                    .apply()
-
-                statusView.text = "Голос: " + if (index == 0) "системный" else "локальный"
-            }
+        voiceSubtitle = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Theme.TEXT)
         }
 
-        root.addView(voiceSegment)
+        voiceRow.addView(
+            voiceSubtitle,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(14f) }
+        )
+
+        voiceRow.addView(
+            AccentButton(this, "Прослушать").apply {
+                onTap = { onPreviewVoice() }
+            }
+        )
+
+        voiceCard.addView(voiceRow)
+
+        val voicesRow = row()
+
+        voiceSegment = SegmentedControl(this, emptyList()).apply {
+            onSelected = { index -> onVoiceSelected(index) }
+        }
+
+        voicesRow.addView(voiceSegment)
+
+        voicesRow.addView(
+            AccentButton(this, "Скачать").apply {
+                onTap = { onVoiceDownload() }
+            }
+        )
+
+        voiceCard.addView(voicesRow)
+        root.addView(voiceCard)
 
         root.addView(sectionLabel("Модель офлайн", topMargin = 18))
 
@@ -266,7 +301,7 @@ scroll.fitsSystemWindows = true
         super.onResume()
         refreshModelRow()
         recognitionSegment.select(currentRecognitionMode().ordinal, notify = false)
-        voiceSegment.select(currentVoiceMode().ordinal, notify = false)
+        refreshVoices()
     }
 
     private fun currentRecognitionMode(): RecognitionMode {
@@ -276,11 +311,114 @@ scroll.fitsSystemWindows = true
         )
     }
 
-    private fun currentVoiceMode(): VoiceMode {
-        return VoiceMode.fromNumber(
-            getSharedPreferences("brat_settings", MODE_PRIVATE)
-                .getInt("voice_mode", VoiceMode.DEFAULT)
+    // --- Голоса Piper ---
+
+    private fun refreshVoices() {
+
+        val voices = voiceRepository.voices()
+        if (voices.isEmpty()) {
+            voiceSubtitle.text = "Голоса не найдены"
+            return
+        }
+
+        val titles = voices.map { voice ->
+            val installed = voiceRepository.isInstalled(voice)
+            voice.title + if (installed) "" else " ·"
+        }
+
+        val selected = voiceRepository.selectedVoice()?.id ?: VoiceRepository.DEFAULT_VOICE
+        val index = voices.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+
+        voiceSegment.setItems(titles)
+        voiceSegment.select(index, notify = false)
+
+        val voice = voices[index]
+        val installed = voiceRepository.isInstalled(voice)
+
+        voiceSubtitle.text = voice.title + " · " + voiceRepository.sizeText(voice) +
+            if (installed) " · на месте" else " · нужно скачать (маркер «·»)"
+    }
+
+    private fun onVoiceSelected(index: Int) {
+
+        val voices = voiceRepository.voices()
+        val voice = voices.getOrNull(index) ?: return
+
+        if (!voiceRepository.isInstalled(voice)) {
+            statusView.text = "Голос «" + voice.title + "» ещё не скачан — нажми «Скачать»"
+            refreshVoices()
+            return
+        }
+
+        voiceRepository.select(voice.id)
+        piperTts.switchVoice()
+        piperTts.warmUp()
+        statusView.text = "Голос: " + voice.title
+        refreshVoices()
+    }
+
+    private fun onVoiceDownload() {
+
+        val voice = voiceRepository.selectedVoice() ?: return
+
+        if (voiceRepository.isInstalled(voice)) {
+            statusView.text = "Голос «" + voice.title + "» уже на месте"
+            return
+        }
+
+        statusView.text = "Скачиваю голос " + voice.title + "..."
+
+        voiceRepository.download(
+            voice = voice,
+            onProgress = { percent ->
+                runOnUiThread { statusView.text = "Голос: $percent%" }
+            },
+            onDone = { ok, message ->
+                runOnUiThread {
+                    statusView.text = message
+                    refreshVoices()
+                    if (ok) {
+                        piperTts.switchVoice()
+                        piperTts.warmUp()
+                    }
+                }
+            }
         )
+    }
+
+    private fun onPreviewVoice() {
+
+        val voice = voiceRepository.selectedVoice()
+
+        if (voice == null || !voiceRepository.isInstalled(voice)) {
+            statusView.text = "Сначала скачай голос"
+            return
+        }
+
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            statusView.text = "Нужен доступ к микрофону"
+            return
+        }
+
+        val piper = piperTts
+
+        statusView.text = "Проверяю голос..."
+
+        Thread({
+            val ready = piper.prepare()
+            runOnUiThread {
+                if (!ready) {
+                    statusView.text = "Голос не поднялся"
+                    return@runOnUiThread
+                }
+
+                val phrase = "Это " + voice.title.substringBefore(' ') + ". Слышно хорошо?"
+                statusView.text = "Говорю: " + phrase
+                piper.speak(phrase, queueAdd = false)
+            }
+        }, "brat-voice-preview").start()
     }
 
     private fun refreshModelRow() {

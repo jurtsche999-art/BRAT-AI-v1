@@ -25,6 +25,9 @@ jobs:
           python3 tools/gen_commands.py
           python3 tools/gen_hotwords.py
 
+      - name: Fetch Piper voice (Dmitri)
+        run: sh tools/fetch_piper.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
         with:

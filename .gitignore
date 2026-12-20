@@ -10,3 +10,5 @@ local.properties
 *.jks
 *.keystore
 keystore.pw
+# Голос Piper (69 МБ) качается в CI скриптом tools/fetch_piper.sh, в репо не хранится
+app/src/main/assets/piper/

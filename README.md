@@ -92,7 +92,10 @@
 - Движок распознавания — **Sherpa-ONNX** (AAR 1.13.8 в `app/libs/`), модель zipformer-small-ru (~95 МБ, 5 файлов, SHA-256 проверяется) качается из приложения или ставится из папки (SAF).
 - **hotwords**: `tools/gen_hotwords.py` → `assets/hotwords.txt` (фразы словаря + синонимы + действия, ≤ 500 строк, ключевые слова с boost). Режим декодирования — modified_beam_search, иначе hotwords не работают.
 - Распознавание потоковое: один сеанс = одна фраза, конец — по паузе 0.6 с (правило 1).
-- Голос — Piper `ru_RU-dmitri-medium` (~78 МБ) в APK, остальные голоса докачиваются (PROMPT_V1_03).
+- Голос — **Piper** (`ru_RU-dmitri-medium`): 72,6 МБ в APK (espeak-ng-data урезан до ru/en — 9,4 МБ),
+  генерация через sherpa `OfflineTts` + `AudioTrack` 22050 Гц/16 бит/моно, прогрев в фоне.
+  Остальные голоса (irina, ruslan, denis) докачиваются с HuggingFace (natasha для ru_RU не существует).
+  Системный TTS — только честный фолбэк, если Piper не поднялся.
 - Фонетический матчинг приложений и фраз (PROMPT_V1_04), экран «Проверка понимания» (PROMPT_V1_05).
 
 ---
@@ -153,6 +156,7 @@ app/src/main/java/com/bratai/assistant/
 tools/
   gen_commands.py          словарь → assets/commands.json (+ search_offer, triggers)
   gen_hotwords.py          словарь + синонимы → assets/hotwords.txt (hotwords Sherpa)
+  fetch_piper.sh           голос Dmitri из релиза sherpa → assets/piper/dmitri (в CI; в репо не хранится)
 
 app/src/main/assets/
   commands.json            словарь команд (генерируется)
@@ -172,5 +176,5 @@ app/src/main/assets/
 python3 tools/gen_commands.py  # перед сборкой (в CI запускается автоматически)
 ```
 
-Тесты: `./gradlew testDebugUnitTest` — 226 проверок на JVM (v0: 218 → минус 7 тестов GrammarBuilderTest, плюс 15 тестов hotwords и модели).
+Тесты: `./gradlew testDebugUnitTest` — 233 проверки на JVM (v0: 218 → минус 7 тестов GrammarBuilderTest, плюс 15 hotwords/модель и 7 очереди озвучки).
 Секреты сборки APK (с 07): `BRAT_V1_KEYSTORE_BASE64`, `BRAT_V1_KEYSTORE_PASSWORD`, файл `brat-v1-release.jks`, alias `brat-v1`.

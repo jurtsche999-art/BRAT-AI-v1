@@ -35,8 +35,11 @@ import com.bratai.assistant.action.UnknownExecutor
 import com.bratai.assistant.notifications.NotificationStore
 import com.bratai.assistant.speech.AndroidTtsEngine
 import com.bratai.assistant.speech.LocalTtsEngine
+import com.bratai.assistant.speech.TtsEngine
+import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
+import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.speech.VoiceMode
 import com.bratai.assistant.scenario.ScenarioParser
 import com.bratai.assistant.scenario.ScenarioRunner
@@ -60,6 +63,8 @@ class MainActivity : Activity() {
 
     private lateinit var sherpaEngine: SherpaRecognizerEngine
     private lateinit var sherpaModels: SherpaModelManager
+    private lateinit var voiceRepository: VoiceRepository
+    private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
     private lateinit var localTts: LocalTtsEngine
 
@@ -295,6 +300,13 @@ class MainActivity : Activity() {
 
         sherpaModels = SherpaModelManager(this)
         sherpaEngine = SherpaRecognizerEngine(this)
+        voiceRepository = VoiceRepository(this)
+        piperTts = PiperTtsEngine(this, voiceRepository, { ready ->
+            if (!ready) {
+                status.text = "Голос Piper не поднялся, включу системный"
+            }
+        }, { onSpeechDone() })
+
         androidTts = AndroidTtsEngine(this, { ready ->
             if (!ready) {
                 status.text = "Русский голос недоступен"
@@ -306,6 +318,9 @@ class MainActivity : Activity() {
                 status.text = "Локальный голос недоступен, включу системный"
             }
         }, { onSpeechDone() })
+
+        // Прогрев: первая фраза не должна ждать инициализацию голоса.
+        piperTts.warmUp()
         musicController = MusicController(this)
         volumeController = VolumeController(this)
 
@@ -1146,6 +1161,7 @@ class MainActivity : Activity() {
                     understandingLog.setCorrection(logId, correction)
 
                     // Отменяем текущий ответ, чтобы не задвоить озвучку.
+                    piperTts.stop()
                     androidTts.stop()
                     localTts.stop()
 
@@ -1369,7 +1385,7 @@ class MainActivity : Activity() {
             conversationMemory.addAssistantMessage(text)
         }
 
-        val engine = if (currentVoiceMode() == VoiceMode.LOCAL) localTts else androidTts
+        val engine: TtsEngine = if (piperTts.isReady()) piperTts else androidTts
 
         lastSpokenPhrase = text
 
@@ -1567,6 +1583,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         sherpaEngine.releaseModel()
+        piperTts.release()
         androidTts.shutdown()
         localTts.shutdown()
         super.onDestroy()
