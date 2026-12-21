@@ -600,24 +600,32 @@ scroll.fitsSystemWindows = true
             return
         }
 
-        statusView.text = "Скачиваю..."
+        statusView.text = "Скачиваю: 0%"
 
-        // Сеть — только в фоне (см. выше про NetworkOnMainThreadException).
+        // Сеть — только в фоне (на главном потоке NetworkOnMainThreadException).
+        // Прогресс пишем ещё и в подпись строки модели: строка статуса ниже подписи,
+        // её не видно без прокрутки, поэтому казалось, что кнопка не работает.
         Thread({
         modelManager.download(
             onProgress = { percent ->
                 runOnUiThread {
-                    statusView.text = if (percent >= 0) {
+                    val text = if (percent >= 0) {
                         "Скачиваю: $percent%"
                     } else {
                         "Скачиваю: ${-percent} МБ"
                     }
+                    statusView.text = text
+                    modelSubtitle.text = text + " · модель распознавания"
                 }
             },
             onDone = { ok, message ->
                 runOnUiThread {
                     statusView.text = message
                     refreshModelRow()
+                    if (!ok) {
+                        // Ошибку видно прямо в строке модели, без прокрутки.
+                        modelSubtitle.text = message
+                    }
                 }
             }
         )

@@ -159,7 +159,7 @@ class SherpaModelManager(private val context: Context) {
             try {
                 val connection = (URL(file.url).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 20000
-                    readTimeout = 30000
+                    readTimeout = 60000
                     instanceFollowRedirects = true
                 }
 
