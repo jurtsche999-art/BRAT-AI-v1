@@ -36,13 +36,11 @@ import com.bratai.assistant.action.WebSearchExecutor
 import com.bratai.assistant.action.UnknownExecutor
 import com.bratai.assistant.notifications.NotificationStore
 import com.bratai.assistant.speech.AndroidTtsEngine
-import com.bratai.assistant.speech.LocalTtsEngine
 import com.bratai.assistant.speech.TtsEngine
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.sherpa.VoiceRepository
-import com.bratai.assistant.speech.VoiceMode
 import com.bratai.assistant.scenario.ScenarioParser
 import com.bratai.assistant.scenario.ScenarioRunner
 import com.bratai.assistant.scenario.ScenarioStep
@@ -71,7 +69,6 @@ class MainActivity : Activity() {
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
-    private lateinit var localTts: LocalTtsEngine
 
 
 
@@ -340,12 +337,6 @@ class MainActivity : Activity() {
         androidTts = AndroidTtsEngine(this, { ready ->
             if (!ready) {
                 status.text = "Русский голос недоступен"
-            }
-        }, { onSpeechDone() })
-
-        localTts = LocalTtsEngine(this, { ready ->
-            if (!ready) {
-                status.text = "Локальный голос недоступен, включу системный"
             }
         }, { onSpeechDone() })
 
@@ -1216,7 +1207,6 @@ class MainActivity : Activity() {
                     // Отменяем текущий ответ, чтобы не задвоить озвучку.
                     piperTts.stop()
                     androidTts.stop()
-                    localTts.stop()
 
                     conversationMemory.addUserMessage(correction)
                     result.text = "Ты сказал: $correction"
@@ -1354,13 +1344,6 @@ class MainActivity : Activity() {
         if (!sherpaModels.isModelReady()) return false
 
         return sherpaEngine.loadModel()
-    }
-
-    private fun currentVoiceMode(): VoiceMode {
-        return VoiceMode.fromNumber(
-            getSharedPreferences("brat_settings", MODE_PRIVATE)
-                .getInt("voice_mode", VoiceMode.DEFAULT)
-        )
     }
 
     private fun networkLabel(): String {
@@ -1690,7 +1673,6 @@ class MainActivity : Activity() {
         sherpaEngine.releaseModel()
         piperTts.release()
         androidTts.shutdown()
-        localTts.shutdown()
         super.onDestroy()
     }
 }
