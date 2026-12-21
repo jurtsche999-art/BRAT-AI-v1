@@ -35,14 +35,16 @@
     "dir": "dmitri",
     "archive": {
       "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2",
-      "sha256": "",
+      "sha256": "c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660",
       "sizeBytes": 67188551
     },
     "model": {
       "url": "https://huggingface.co/rhasspy/piper-voices/resolve/main/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx",
-      "sha256": "",
-      "sizeBytes": 0
-    }
+      "sha256": "f98e751ed00b34b3e1b09ff8c3a7cfbd620fc24777e500e1605e10e7bbb86ea2",
+      "sizeBytes": 63149192
+    },
+    "tokensSha256": "2619c1a9de1bcf928162f40c583caf39368cfd6b2340c7bcad51dc634411ec36",
+    "inApkBytes": 72607020
   },
   "tts_fast_int8": {
     "note": "int8-голоса Piper для v1.1: те же имена файлов внутри архива, что и у medium",
