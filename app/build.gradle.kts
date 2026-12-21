@@ -7,7 +7,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.bratai.assistant.v1"
+        applicationId = "com.bratai.assistant.v1bisect"
         minSdk = 26
         targetSdk = 36
 
