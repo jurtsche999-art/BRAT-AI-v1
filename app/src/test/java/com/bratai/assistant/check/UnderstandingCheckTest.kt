@@ -156,7 +156,7 @@ class UnderstandingCheckTest {
     }
 
     @Test
-    fun understandMatchesExpectationsExceptKnownGap() {
+    fun understandMatchesExpectations() {
 
         prepareClassifier()
 
@@ -167,9 +167,7 @@ class UnderstandingCheckTest {
             UnderstandingCheck.understand(reference.phrase, dictionary, qa).kind != reference.kind
         }.map { it.phrase }
 
-        // Известный пробел словаря: фразы «громкость на максимум» в commands.json нет
-        // (есть только «звук на максимум»). Если пробел закрыли — уберите фразу отсюда.
-        assertEquals(listOf("громкость на максимум"), mismatches)
+        assertEquals("все 30 фраз должны совпадать с ожиданием", emptyList<String>(), mismatches)
     }
 
     @Test
