@@ -79,19 +79,8 @@ if [ -n "$NDK_ROOT" ] && [ -d "$NDK_ROOT" ]; then
 
     SYSROOT="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
 
-    # libomp.so в sysroot NDK — заглушка 0 байт; настоящая лежит в clang/lib/linux/libclang_rt.omp-android-aarch64.so.
-    OMP_SRC="$SYSROOT/libomp.so"
-    if [ ! -s "$OMP_SRC" ]; then
-        OMP_SRC=$(find "$NDK_ROOT/toolchains/llvm/prebuilt" -name 'libclang_rt.omp-android-aarch64.so' 2>/dev/null | head -1)
-    fi
-
-    if [ -n "$OMP_SRC" ] && [ -s "$OMP_SRC" ]; then
-        cp "$OMP_SRC" "$JNI_DIR/libomp.so"
-        echo "libomp.so: $(stat -c %s "$JNI_DIR/libomp.so") байт (из $OMP_SRC)"
-    else
-        echo "ОШИБКА: не нашёл libomp.so для arm64 — libjllama.so не загрузится"
-        exit 1
-    fi
+    # libomp.so в sysroot NDK — заглушка 0 байт, настоящую берём отдельным скриптом.
+    sh "$HERE/fetch_libomp.sh" "$JNI_DIR"
 
     for lib in libc++_shared.so; do
         if [ -s "$SYSROOT/$lib" ]; then
