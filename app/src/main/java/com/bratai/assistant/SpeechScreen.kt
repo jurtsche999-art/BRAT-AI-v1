@@ -267,11 +267,11 @@ class SpeechScreen : Activity() {
 
         val llmButtons = row()
 
-        llmButtons.addView(
-            AccentButton(this, "Скачать мозг").apply {
-                onTap = { onLlmDownload() }
-            }
-        )
+        llmButton = AccentButton(this, "Скачать мозг").apply {
+            onTap = { if (llmModels.isReady()) onLlmDelete() else onLlmDownload() }
+        }
+
+        llmButtons.addView(llmButton)
 
         llmButtons.addView(
             AccentButton(this, "Профиль").apply {
@@ -280,12 +280,6 @@ class SpeechScreen : Activity() {
         )
 
         llmCard.addView(llmButtons)
-
-        llmButton = AccentButton(this, "Удалить мозг").apply {
-            onTap = { onLlmDelete() }
-        }
-
-        llmCard.addView(llmButton)
 
         root.addView(llmCard)
 

@@ -55,10 +55,6 @@ class PriorityRouterTest {
 
         val result = PriorityRouter.resolve("открой телеграм и покажи сообщения")
 
-        assertTrue(
-            result.command !is AssistantCommand.ReadNotifications ||
-                result.command is AssistantCommand.ReadNotifications
-        )
         // Главное: не падаем и не берём «что пишут» без вопросительной конструкции.
         assertNotNull(result.command)
     }

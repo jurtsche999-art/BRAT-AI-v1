@@ -3,7 +3,6 @@ package com.bratai.assistant.speech.sherpa
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioTrack
 import com.bratai.assistant.speech.TtsEngine
 import com.k2fsa.sherpa.onnx.OfflineTts
@@ -27,6 +26,8 @@ class PiperTtsEngine(
 
     @Volatile private var released = false
 
+    @Volatile private var warming = false
+
     private val queue = TtsQueue(
         speaker = this,
         onError = { message -> android.util.Log.w("BRAT", message) }
@@ -34,11 +35,21 @@ class PiperTtsEngine(
 
     // Прогрев в фоне: первая фраза не ждёт инициализацию 2–3 с.
     fun warmUp() {
+
+        // Прогрев уже идёт — второй поток не нужен (speak() зовёт warmUp без блокировки).
+        if (warming || tts != null || released) return
+
+        warming = true
+
         Thread({
-            val ready = ensureTts()
-            onInitResult(ready)
-            if (!ready) {
-                android.util.Log.w("BRAT", "Piper не поднялся: нет голоса")
+            try {
+                val ready = ensureTts()
+                onInitResult(ready)
+                if (!ready) {
+                    android.util.Log.w("BRAT", "Piper не поднялся: нет голоса")
+                }
+            } finally {
+                warming = false
             }
         }, "brat-tts-warmup").start()
     }
@@ -100,9 +111,10 @@ class PiperTtsEngine(
     override fun speak(text: String, queueAdd: Boolean) {
 
         if (!isReady()) {
-            // Не поднялся — честный сигнал вызывающему (он включит системный голос).
-            onInitResult(ensureTts())
-            if (!isReady()) return
+            // Голос ещё не поднят: не блокируем вызывающий поток (это может быть UI),
+            // греем в фоне, а вызывающий до тех пор честно идёт в системный голос.
+            warmUp()
+            return
         }
 
         queue.speak(text, queueAdd)
@@ -181,23 +193,29 @@ class PiperTtsEngine(
 
         player = track
 
-        track.play()
-
-        var offset = 0
-        while (offset < pcm.size && !released) {
-            val written = track.write(pcm, offset, minOf(2048, pcm.size - offset))
-            if (written <= 0) break
-            offset += written
-        }
-
         try {
-            track.stop()
-        } catch (e: Exception) {
-            android.util.Log.w("BRAT", "AudioTrack finish: ${e.message}")
-        }
+            track.play()
 
-        track.release()
-        player = null
+            var offset = 0
+            while (offset < pcm.size && !released) {
+                val written = track.write(pcm, offset, minOf(2048, pcm.size - offset))
+                if (written <= 0) break
+                offset += written
+            }
+
+        } catch (e: Exception) {
+            // track уже мог быть освобождён из stopNow() при замене реплики.
+            android.util.Log.w("BRAT", "AudioTrack play: ${e.message}")
+        } finally {
+            try {
+                track.stop()
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "AudioTrack finish: ${e.message}")
+            }
+
+            track.release()
+            if (player === track) player = null
+        }
     }
 
     fun release() {

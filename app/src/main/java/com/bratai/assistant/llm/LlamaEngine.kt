@@ -33,6 +33,9 @@ class LlamaEngine(
 
     @Volatile private var loading = false
 
+    // Нативный вызов уже идёт (или завис после таймаута) — второй не запускаем.
+    @Volatile private var busy = false
+
     fun isLoaded(): Boolean = completer.isLoaded()
 
     // Загрузка модели: долгая (секунды), поэтому отдельным потоком.
@@ -65,10 +68,25 @@ class LlamaEngine(
     fun ask(prompt: String, maxTokens: Int = MAX_TOKENS): String {
 
         if (!completer.isLoaded()) return ""
+        // Прошлый вызов ещё не вернулся из натива (после таймаута) — не копим очередь.
+        if (busy) return ""
 
+        busy = true
         val startedAt = System.currentTimeMillis()
 
-        val task = executor.submit(Callable { completer.complete(prompt, maxTokens) })
+        val task = try {
+            executor.submit(Callable {
+                try {
+                    completer.complete(prompt, maxTokens)
+                } finally {
+                    busy = false
+                }
+            })
+        } catch (e: Exception) {
+            busy = false
+            onLog("llama: ${e.message}")
+            return ""
+        }
 
         return try {
 
@@ -81,8 +99,8 @@ class LlamaEngine(
 
         } catch (e: TimeoutException) {
 
-            // Нативный вызов не прервать: отменяем задачу и помечаем модель «занятой» —
-            // выгрузим её при первой возможности, чтобы не копить зависшие вызовы.
+            // Нативный вызов не прервать: отменяем задачу, а busy останется true,
+            // пока натив не вернётся — следующие вопросы сразу пойдут по правилам.
             task.cancel(true)
             onLog("llama не уложилась в $timeoutMs мс — отвечаю без неё")
             ""

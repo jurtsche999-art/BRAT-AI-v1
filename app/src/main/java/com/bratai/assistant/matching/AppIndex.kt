@@ -102,15 +102,9 @@ class AppIndex(private val context: Context?) {
 
             val target = byLabel[label.lowercase()] ?: return@forEach
 
-            // Целевой label важнее русского алиаса: «макс» → MAX, а не «Максидом»
-            // по общему префиксу. Алиас добавляем только дополнительным именем.
-            aliasApps.add(
-                App(
-                    label = target.label,
-                    packageName = target.packageName,
-                    latinLabel = target.latinLabel
-                )
-            )
+            // Добавляем только самое сказанное имя («ютуб»): под ним алиас и находится.
+            // Целевой label уже есть в индексе — второй раз его класть нельзя (дубли пакетов).
+            if (spoken.equals(target.label, ignoreCase = true)) return@forEach
 
             aliasApps.add(
                 App(

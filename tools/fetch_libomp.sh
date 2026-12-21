@@ -40,7 +40,6 @@ for static in \
 do
     for found in $static; do
         if [ -s "$found" ]; then
-            TARGET="$(dirname "$found")/../../../../../bin/clang"
             TARGET_TRIPLE="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
             if [ -x "$TARGET_TRIPLE" ]; then
                 "$TARGET_TRIPLE" -shared -o "$TARGET_DIR/libomp.so" -Wl,--whole-archive "$found" -Wl,--no-whole-archive -static-libgcc

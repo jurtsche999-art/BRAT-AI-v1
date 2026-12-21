@@ -13,21 +13,50 @@ class LlmRouter(
     var calls: Int = 0
         private set
 
+    // Можно ли вообще спрашивать модель по этой команде.
+    fun canAsk(command: AssistantCommand): Boolean =
+        enabled && engine.isLoaded() && command is AssistantCommand.Unknown
+
     // Ответ модели или null, если спрашивать нельзя/нечего.
     fun answer(command: AssistantCommand, phrase: String): String? {
 
-        if (!enabled) return null
-        if (command !is AssistantCommand.Unknown) return null
-        if (!engine.isLoaded()) return null
-
-        val prompt = SystemPrompt.build(phrase)
+        if (!canAsk(command)) return null
 
         calls++
 
-        val reply = SystemPrompt.clean(engine.ask(prompt))
+        val reply = SystemPrompt.clean(engine.ask(SystemPrompt.build(phrase)))
 
         if (!SystemPrompt.isSpeakable(reply)) return null
 
         return reply
+    }
+
+    // Неблокирующий вариант: ответ приходит в onResult уже не в UI-потоке —
+    // вызывающий сам решает, как вернуться в главный. null — модель не ответила.
+    fun answerAsync(
+        command: AssistantCommand,
+        phrase: String,
+        onResult: (String?) -> Unit
+    ) {
+
+        if (!canAsk(command)) {
+            onResult(null)
+            return
+        }
+
+        Thread({
+
+            calls++
+
+            val reply = try {
+                val text = SystemPrompt.clean(engine.ask(SystemPrompt.build(phrase)))
+                if (SystemPrompt.isSpeakable(text)) text else null
+            } catch (e: Exception) {
+                null
+            }
+
+            onResult(reply)
+
+        }, "brat-llm-ask").start()
     }
 }

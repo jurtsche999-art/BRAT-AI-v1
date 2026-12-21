@@ -35,7 +35,17 @@ class LlmEngineTest {
         override fun complete(prompt: String, maxTokens: Int): String {
             completes++
             lastPrompt = prompt
-            if (delayMs > 0) Thread.sleep(delayMs)
+            if (delayMs > 0) {
+                // Как нативный вызов: работу не прерывает отмена задачи.
+                val until = System.currentTimeMillis() + delayMs
+                while (System.currentTimeMillis() < until) {
+                    try {
+                        Thread.sleep(20)
+                    } catch (e: InterruptedException) {
+                        // игнорируем — так ведёт себя JNI-вызов
+                    }
+                }
+            }
             return answer
         }
 
@@ -128,7 +138,6 @@ class LlmEngineTest {
 
     @Test
     fun routerRespectsLiteProfile() {
-
         val completer = FakeCompleter(loaded = true)
         val router = LlmRouter(engine(completer), enabled = false)
 
@@ -180,5 +189,64 @@ class LlmEngineTest {
         assertEquals(752880160L, info!!.sizeBytes)
         assertEquals(64, info.sha256.length)
         assertTrue(info.url.startsWith("https://huggingface.co/Qwen/"))
+    }
+
+    @Test
+    fun canAskOnlyForUnknownWhenEnabledAndLoaded() {
+
+        val completer = FakeCompleter(loaded = true)
+        val router = LlmRouter(engine(completer), enabled = true)
+
+        val unknown = AssistantCommand.Unknown("что-то")
+        val command = AssistantCommand.TellDateTime(TimeKind.TIME)
+
+        assertTrue(router.canAsk(unknown))
+        assertFalse("команду правила уже поняли", router.canAsk(command))
+
+        router.enabled = false
+        assertFalse("профиль Lite", router.canAsk(unknown))
+
+        router.enabled = true
+        completer.unload()
+        assertFalse("модель не загружена", router.canAsk(unknown))
+    }
+
+    @Test
+    fun answerAsyncCallsBackOffMainPath() {
+
+        val completer = FakeCompleter(loaded = true, answer = "Макрон.")
+        val router = LlmRouter(engine(completer, timeout = 2000), enabled = true)
+
+        val done = java.util.concurrent.CountDownLatch(1)
+        var result: String? = null
+
+        router.answerAsync(AssistantCommand.Unknown("кто президент Франции"), "кто президент Франции") {
+            result = it
+            done.countDown()
+        }
+
+        assertTrue("ответ должен прийти", done.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("Макрон.", result)
+        assertEquals(1, router.calls)
+    }
+
+    @Test
+    fun busyModelDoesNotQueueSecondCall() {
+
+        // Модель «зависла»: первый вызов не уложится в таймаут.
+        val completer = FakeCompleter(loaded = true, delayMs = 600)
+        val engine = LlamaEngine(completer, timeoutMs = 150, idleTimeoutMs = 10_000)
+
+        assertEquals("", engine.ask("раз"))
+        assertEquals(1, completer.completes)
+
+        // Пока натив не вернулся, второй вопрос не ставим в очередь.
+        assertEquals("", engine.ask("два"))
+        assertEquals("второй вызов не должен уйти в натив", 1, completer.completes)
+
+        // После возврата натива движок снова готов.
+        Thread.sleep(700)
+        engine.ask("три")
+        assertEquals(2, completer.completes)
     }
 }

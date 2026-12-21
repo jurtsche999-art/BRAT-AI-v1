@@ -6,10 +6,7 @@ import android.os.Bundle
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.view.Gravity
 import android.view.View
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Button
 import android.widget.EditText
@@ -52,7 +49,6 @@ import com.bratai.assistant.scenario.ScenarioStep
 import com.bratai.assistant.notifications.NotificationParser
 import com.bratai.assistant.phrases.DynamicPhrases
 import com.bratai.assistant.phrases.PhraseBank
-import com.bratai.assistant.ui.HintFormatter
 import com.bratai.assistant.ui.MainScreen
 import com.bratai.assistant.ui.OrbState
 import com.bratai.assistant.ui.PillState
@@ -597,6 +593,7 @@ class MainActivity : Activity() {
                     try {
                         understandingLog.add("поиск: $q", "Предложение принято", "HIGH")
                     } catch (e: Exception) {
+                        android.util.Log.w("BRAT", "журнал поиска: ${e.message}")
                     }
 
                     openSearch(q)
@@ -614,6 +611,7 @@ class MainActivity : Activity() {
                     try {
                         understandingLog.add("поиск: отказ", "Предложение отклонено", "LOW")
                     } catch (e: Exception) {
+                        android.util.Log.w("BRAT", "журнал поиска: ${e.message}")
                     }
 
                     status.text = "Не открываю"
@@ -928,34 +926,39 @@ class MainActivity : Activity() {
             }
 
             // Четвёртая ступень: локальная модель. Правила уже промолчали —
-            // значит перехвата команд не будет.
-            val llmAnswer = llmRouter.answer(dispatched.command, phrase)
+            // значит перехвата команд не будет. Спрашиваем в фоне: UI не должен
+            // замирать, пока натив думает (у движка свой жёсткий таймаут 3 с).
+            if (llmRouter.canAsk(dispatched.command)) {
 
-            if (llmAnswer != null) {
+                status.text = "Думаю..."
+                result.text = ""
 
-                status.text = "Ответ модели"
-                result.text = llmAnswer
+                llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
 
-                speak(llmAnswer)
+                    runOnUiThread {
 
-                showNotThis(logId)
+                        if (llmAnswer != null) {
+
+                            status.text = "Ответ модели"
+                            result.text = llmAnswer
+
+                            speak(llmAnswer)
+
+                            showNotThis(logId)
+
+                        } else {
+
+                            // Модель не успела или не загружена — обычный честный ответ.
+                            unknownFallback(phrase)
+                        }
+                    }
+                }
 
                 return
             }
 
             // Не FACTUAL, модель молчит: честные варианты без «я услышал».
-            status.text = "Команда не распознана"
-            result.text = ""
-
-            val reply = unknownReplies.random()
-
-            // Если реплика сама предлагает поиск — состояние должно быть живым,
-            // иначе «открой» в ответ ни к чему не приведёт.
-            if (reply.contains("поиск") && SearchOffer.canOffer()) {
-                SearchOffer.ask(SearchOffer.cleanUp(phrase))
-            }
-
-            speak(reply)
+            unknownFallback(phrase)
 
             return
         }
@@ -1561,6 +1564,39 @@ class MainActivity : Activity() {
         // Микрофон включается с задержкой: гасим хвост речи и реверберацию.
     }
 
+    // Честный ответ, когда ни правила, ни модель не помогли.
+    private fun unknownFallback(phrase: String) {
+
+        status.text = "Команда не распознана"
+        result.text = ""
+
+        val reply = unknownReplies.random()
+
+        // Если реплика сама предлагает поиск — состояние должно быть живым,
+        // иначе «открой» в ответ ни к чему не приведёт.
+        if (reply.contains("поиск") && SearchOffer.canOffer()) {
+            SearchOffer.ask(SearchOffer.cleanUp(phrase))
+        }
+
+        speak(reply)
+    }
+
+    // Профиль Lite/Full могли переключить на экране «Голос» — подхватываем на возврате.
+    private fun syncLlmProfile() {
+
+        val enabled = llmModels.isEnabled()
+
+        llmRouter.enabled = enabled
+
+        if (enabled && llmModels.isReady() && !llmEngine.isLoaded()) {
+            llmEngine.loadAsync(llmModels.modelFile().absolutePath)
+        }
+
+        if (!enabled && llmEngine.isLoaded()) {
+            llmEngine.unload()
+        }
+    }
+
     // Проверка простоя модели: раз в полминуты, тихо.
     private val llmIdleCheck = object : Runnable {
 
@@ -1608,6 +1644,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         mainScreen.onResumeAnimations()
+        syncLlmProfile()
         refreshMainCard()
     }
 

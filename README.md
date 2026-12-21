@@ -96,6 +96,10 @@
   генерация через sherpa `OfflineTts` + `AudioTrack` 22050 Гц/16 бит/моно, прогрев в фоне.
   Остальные голоса (irina, ruslan, denis) докачиваются с HuggingFace (natasha для ru_RU не существует).
   Системный TTS — только честный фолбэк, если Piper не поднялся.
+- **Профиль Full (опция)**: локальная LLM Qwen2.5-1.5B Q2_K (~752 МБ, качается кнопкой) через
+  `de.kherud:llama:4.2.0` (jar без нативов в `libs/`, `libjllama.so` + `libomp.so` + `libc++_shared.so`
+  в `jniLibs/arm64-v8a`). Четвёртая ступень: спрашивается **только** если правила вернули «не понято»;
+  таймаут 3 с, выгрузка после 60 с простоя. Профиль Lite (по умолчанию) работает без неё.
 - **Фонетический матчинг**: `matching/PhoneticMatcher` (ключ: редукция → позиционное оглушение → транслит,
   пороги 0.75 для приложений и 0.85 для фраз) + `matching/AppIndex` (индекс установленных приложений,
   обновление по PACKAGE_ADDED/REMOVED) + `assets/app_aliases.json` (алиасы приложений отдельно от
@@ -162,6 +166,8 @@ tools/
   gen_commands.py          словарь → assets/commands.json (+ search_offer, triggers)
   gen_hotwords.py          словарь + синонимы → assets/hotwords.txt (hotwords Sherpa)
   fetch_piper.sh           голос Dmitri из релиза sherpa → assets/piper/dmitri (в CI; в репо не хранится)
+  fetch_llama.sh           jar de.kherud:llama → libs/llama-android.jar + jniLibs/libjllama.so (в CI)
+  fetch_libomp.sh          libomp.so для LLM из NDK (sysroot-версия — заглушка 0 байт)
 
 app/src/main/assets/
   commands.json            словарь команд (генерируется)
@@ -181,5 +187,5 @@ app/src/main/assets/
 python3 tools/gen_commands.py  # перед сборкой (в CI запускается автоматически)
 ```
 
-Тесты: `./gradlew testDebugUnitTest` — 267 проверок на JVM (v0: 218 → минус 7 тестов GrammarBuilderTest, плюс 15 hotwords/модель, 7 очереди озвучки, 20 фонетики и индекса, 7 сращивания, 7 проверки понимания).
+Тесты: `./gradlew testDebugUnitTest` — 281 проверка на JVM (v0: 218 → минус 7 тестов GrammarBuilderTest, плюс 15 hotwords/модель, 7 очереди озвучки, 20 фонетики и индекса, 7 сращивания, 7 проверки понимания, 13 LLM).
 Секреты сборки APK (с 07): `BRAT_V1_KEYSTORE_BASE64`, `BRAT_V1_KEYSTORE_PASSWORD`, файл `brat-v1-release.jks`, alias `brat-v1`.

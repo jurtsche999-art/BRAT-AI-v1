@@ -88,6 +88,19 @@ class AppIndexTest {
     }
 
     @Test
+    fun aliasesAddOneNameEach() {
+
+        val index = AppIndex(null)
+        index.refreshNow(installed, mapOf("ютуб" to "YouTube", "ютьюб" to "YouTube"))
+
+        val labels = index.apps().map { it.label.lowercase() }
+
+        // Названия не повторяются: «YouTube» один раз, плюс два алиаса.
+        assertEquals("дубли имён в индексе", labels.size, labels.distinct().size)
+        assertEquals(installed.size + 2, index.apps().size)
+    }
+
+    @Test
     fun parsesAliasesFile() {
 
         val candidates = listOf(

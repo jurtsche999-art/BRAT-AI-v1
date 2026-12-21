@@ -242,6 +242,11 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 } catch (e: Exception) {
                     android.util.Log.w("BRAT", "stop: ${e.message}")
                 }
+
+                // Поток сам отпускает поток распознавания: освобождать его снаружи,
+                // пока worker ещё внутри acceptWaveform, — гонка с падением натива.
+                session.release()
+                if (stream === session) stream = null
             }
         }, "brat-sherpa-stt")
 
@@ -262,11 +267,15 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             android.util.Log.w("BRAT", "остановка записи: ${e.message}")
         }
 
-        worker?.join(1500)
+        val thread = worker
         worker = null
 
-        stream?.release()
-        stream = null
+        // Ждём поток, но не дольше 1,5 с: он сам отпустит stream в finally.
+        try {
+            thread?.join(1500)
+        } catch (e: InterruptedException) {
+            android.util.Log.w("BRAT", "ожидание потока: ${e.message}")
+        }
 
         record?.release()
         recorder = null
