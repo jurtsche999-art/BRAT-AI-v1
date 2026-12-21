@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.speech.RecognitionMode
+import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
@@ -45,10 +46,17 @@ class SpeechScreen : Activity() {
 
     private lateinit var voiceCard: LinearLayout
 
+    private lateinit var llmModels: LlmModelManager
+
+    private lateinit var llmSubtitle: TextView
+
+    private lateinit var llmButton: AccentButton
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         modelManager = SherpaModelManager(this)
+        llmModels = LlmModelManager(this)
         voiceRepository = VoiceRepository(this)
         piperTts = PiperTtsEngine(this, voiceRepository)
 
@@ -237,6 +245,61 @@ class SpeechScreen : Activity() {
         commandsCard.addView(commandsRow)
         root.addView(commandsCard)
 
+        root.addView(sectionLabel("Мозг (профиль Full)", topMargin = 18))
+
+        val llmCard = card()
+        val llmRow = row()
+
+        llmRow.addView(RowIcon(this, R.drawable.ic_shield), rowIconParams())
+
+        llmSubtitle = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Theme.TEXT)
+        }
+
+        llmRow.addView(
+            llmSubtitle,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(14f) }
+        )
+
+        llmCard.addView(llmRow)
+
+        val llmButtons = row()
+
+        llmButtons.addView(
+            AccentButton(this, "Скачать мозг").apply {
+                onTap = { onLlmDownload() }
+            }
+        )
+
+        llmButtons.addView(
+            AccentButton(this, "Профиль").apply {
+                onTap = { onLlmToggleProfile() }
+            }
+        )
+
+        llmCard.addView(llmButtons)
+
+        llmButton = AccentButton(this, "Удалить мозг").apply {
+            onTap = { onLlmDelete() }
+        }
+
+        llmCard.addView(llmButton)
+
+        root.addView(llmCard)
+
+        root.addView(
+            TextView(this).apply {
+                text = "Профиль Lite — только правила и словарь (по умолчанию). " +
+                    "Full — плюс локальная модель Qwen2.5-1.5B (~752 МБ), она отвечает, " +
+                    "когда правила не поняли фразу. Модель не в приложении: качается по кнопке."
+                textSize = 12.5f
+                setTextColor(Theme.TEXT_SECONDARY)
+                setPadding(0, dp(8f), 0, 0)
+            }
+        )
+
         root.addView(sectionLabel("Проверка", topMargin = 18))
 
         val checkCard = card()
@@ -302,6 +365,7 @@ scroll.fitsSystemWindows = true
         refreshModelRow()
         recognitionSegment.select(currentRecognitionMode().ordinal, notify = false)
         refreshVoices()
+        refreshLlmRow()
     }
 
     private fun currentRecognitionMode(): RecognitionMode {
@@ -419,6 +483,78 @@ scroll.fitsSystemWindows = true
                 piper.speak(phrase, queueAdd = false)
             }
         }, "brat-voice-preview").start()
+    }
+
+    // --- Мозг (LLM) ---
+
+    private fun refreshLlmRow() {
+
+        val enabled = llmModels.isEnabled()
+        val ready = llmModels.isReady()
+
+        llmSubtitle.text = when {
+            enabled && ready -> "Профиль Full · мозг на месте (" + llmModels.sizeText() + ")"
+            enabled && !ready -> "Профиль Full · мозг не скачан (~752 МБ)"
+            ready -> "Профиль Lite · мозг скачан, но выключен"
+            else -> "Профиль Lite · без модели"
+        }
+
+        llmButton.setLabel(if (ready) "Удалить мозг" else "Скачать мозг")
+    }
+
+    private fun onLlmToggleProfile() {
+
+        if (!llmModels.isReady()) {
+            statusView.text = "Сначала скачай мозг (752 МБ)"
+            refreshLlmRow()
+            return
+        }
+
+        llmModels.setEnabled(!llmModels.isEnabled())
+
+        statusView.text = if (llmModels.isEnabled()) {
+            "Профиль Full: модель поднимется при первом непонятном вопросе"
+        } else {
+            "Профиль Lite: модель выключена, память свободна"
+        }
+
+        refreshLlmRow()
+    }
+
+    private fun onLlmDownload() {
+
+        if (llmModels.isReady()) {
+            statusView.text = "Мозг уже скачан: " + llmModels.sizeText()
+            refreshLlmRow()
+            return
+        }
+
+        statusView.text = "Скачиваю мозг (752 МБ)..."
+
+        llmModels.download(
+            onProgress = { percent ->
+                runOnUiThread { statusView.text = "Мозг: $percent%" }
+            },
+            onDone = { ok, message ->
+                runOnUiThread {
+                    statusView.text = message
+                    refreshLlmRow()
+                }
+            }
+        )
+    }
+
+    private fun onLlmDelete() {
+
+        if (!llmModels.isReady()) {
+            statusView.text = "Мозга нет"
+            return
+        }
+
+        llmModels.setEnabled(false)
+        llmModels.delete()
+        statusView.text = "Мозг удалён, профиль Lite"
+        refreshLlmRow()
     }
 
     private fun refreshModelRow() {

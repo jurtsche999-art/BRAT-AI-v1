@@ -12,3 +12,6 @@ local.properties
 keystore.pw
 # Голос Piper (69 МБ) качается в CI скриптом tools/fetch_piper.sh, в репо не хранится
 app/src/main/assets/piper/
+# Нативные библиотеки llama (5 МБ) тянутся скриптом tools/fetch_llama.sh
+app/src/main/jniLibs/
+app/libs/llama-android.jar

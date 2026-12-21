@@ -16,6 +16,10 @@ import android.widget.EditText
 import java.util.Locale
 import com.bratai.assistant.action.Action
 import com.bratai.assistant.action.AppExecutor
+import com.bratai.assistant.llm.LlamaEngine
+import com.bratai.assistant.llm.LlmModelManager
+import com.bratai.assistant.llm.LlmRouter
+import com.bratai.assistant.llm.NativeLlamaCompleter
 import com.bratai.assistant.matching.AppIndex
 import com.bratai.assistant.action.ClarifyExecutor
 import com.bratai.assistant.action.ExecutorRegistry
@@ -65,6 +69,9 @@ class MainActivity : Activity() {
     private lateinit var sherpaEngine: SherpaRecognizerEngine
     private lateinit var sherpaModels: SherpaModelManager
     private lateinit var appIndex: AppIndex
+    private lateinit var llmModels: LlmModelManager
+    private lateinit var llmEngine: LlamaEngine
+    private lateinit var llmRouter: LlmRouter
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
@@ -286,6 +293,9 @@ class MainActivity : Activity() {
     private lateinit var wakeButton: Button
 
     private companion object {
+
+        const val LLM_IDLE_CHECK_MS = 30_000L
+
         const val KEY_NOTIFICATION_EXPLAINED = "notification_explained"
         const val KEY_FAVORITE_CONTACTS = "favorite_contacts"
         const val NOTIFICATIONS_PREFS = "brat_notifications"
@@ -305,6 +315,24 @@ class MainActivity : Activity() {
         // Индекс установленных приложений: алиасы сразу, пакеты в фоне.
         appIndex = AppIndex(this)
         appIndex.start()
+
+        // Четвёртая ступень — локальная модель. В профиле Lite не поднимается вовсе.
+        llmModels = LlmModelManager(this)
+        llmEngine = LlamaEngine(
+            NativeLlamaCompleter(
+                nativeLibraryDir = applicationInfo.nativeLibraryDir,
+                onLog = { message -> android.util.Log.w("BRAT", message) }
+            ),
+            onLog = { message -> android.util.Log.w("BRAT", message) }
+        )
+        llmRouter = LlmRouter(llmEngine, enabled = llmModels.isEnabled())
+
+        if (llmModels.isEnabled() && llmModels.isReady()) {
+            llmEngine.loadAsync(llmModels.modelFile().absolutePath)
+        }
+
+        // Простой: держать 900 МБ в памяти без дела нельзя.
+        mainHandler.postDelayed(llmIdleCheck, LLM_IDLE_CHECK_MS)
 
         voiceRepository = VoiceRepository(this)
         piperTts = PiperTtsEngine(this, voiceRepository, { ready ->
@@ -899,7 +927,23 @@ class MainActivity : Activity() {
                 return
             }
 
-            // Не FACTUAL или поиск молчит: честные варианты без «я услышал».
+            // Четвёртая ступень: локальная модель. Правила уже промолчали —
+            // значит перехвата команд не будет.
+            val llmAnswer = llmRouter.answer(dispatched.command, phrase)
+
+            if (llmAnswer != null) {
+
+                status.text = "Ответ модели"
+                result.text = llmAnswer
+
+                speak(llmAnswer)
+
+                showNotThis(logId)
+
+                return
+            }
+
+            // Не FACTUAL, модель молчит: честные варианты без «я услышал».
             status.text = "Команда не распознана"
             result.text = ""
 
@@ -1517,6 +1561,21 @@ class MainActivity : Activity() {
         // Микрофон включается с задержкой: гасим хвост речи и реверберацию.
     }
 
+    // Проверка простоя модели: раз в полминуты, тихо.
+    private val llmIdleCheck = object : Runnable {
+
+        override fun run() {
+
+            try {
+                llmEngine.unloadIfIdle()
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "простой LLM: ${e.message}")
+            }
+
+            mainHandler.postDelayed(this, LLM_IDLE_CHECK_MS)
+        }
+    }
+
     // Пул runnable'ов (маркер)
 
     // Модель офлайна качается на экране «Голос».
@@ -1588,6 +1647,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(llmIdleCheck)
+        llmEngine.shutdown()
         appIndex.stop()
         sherpaEngine.releaseModel()
         piperTts.release()

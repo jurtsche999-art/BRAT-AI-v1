@@ -70,5 +70,19 @@
         "sizeBytes": 21058905
       }
     }
+  },
+  "llm": {
+    "name": "qwen2.5-1.5b-instruct-q2_k",
+    "url": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q2_k.gguf",
+    "sizeBytes": 752880160,
+    "sha256": "5ede348e91ce1e7a330926ec5b202c27b864d065149dc463257fde1f98865b3a",
+    "note": "в APK не кладётся: качается по кнопке в профиле Full; SHA-256 совпал с локальной копией в mounts/модели",
+    "llamaJar": {
+      "url": "https://repo1.maven.org/maven2/de/kherud/llama/4.2.0/llama-4.2.0.jar",
+      "sizeBytes": 12207002,
+      "sha256": "f8ed8a8420f0648dac695514d03bf627e8c5c8e31edcbbfd0ecee31a71dec0a9",
+      "nativeAndroid": "de/kherud/llama/Linux-Android/aarch64/libjllama.so",
+      "nativeAndroidSizeBytes": 5174320
+    }
   }
 }
