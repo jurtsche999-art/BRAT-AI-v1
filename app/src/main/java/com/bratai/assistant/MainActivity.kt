@@ -40,6 +40,7 @@ import com.bratai.assistant.speech.TtsEngine
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
+import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.scenario.ScenarioParser
 import com.bratai.assistant.scenario.ScenarioRunner
@@ -307,7 +308,9 @@ class MainActivity : Activity() {
         understandingLog = UnderstandingLog(SharedPreferencesLogStorage(this))
 
         sherpaModels = SherpaModelManager(this)
-        sherpaEngine = SherpaRecognizerEngine(this)
+        // Движок один на приложение: экраны «Голос» и «Проверка понимания» берут его же,
+        // а не поднимают вторую onnx-сессию в памяти.
+        sherpaEngine = SpeechEngines.recognizer(this)
         // Индекс установленных приложений: алиасы сразу, пакеты в фоне.
         appIndex = AppIndex(this)
         appIndex.start()
@@ -331,7 +334,7 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(llmIdleCheck, LLM_IDLE_CHECK_MS)
 
         voiceRepository = VoiceRepository(this)
-        piperTts = PiperTtsEngine(this, voiceRepository, { ready ->
+        piperTts = SpeechEngines.piper(this, { ready ->
             // Колбэк приходит из потока прогрева: View трогаем только из UI,
             // иначе CalledFromWrongThreadException роняет приложение.
             runOnUiThread {
@@ -1710,8 +1713,8 @@ class MainActivity : Activity() {
         mainHandler.removeCallbacks(speechWatchdog)
         llmEngine.shutdown()
         appIndex.stop()
-        sherpaEngine.releaseModel()
-        piperTts.release()
+        // Оба движка общие: освобождает только владелец — здесь. Экраны этого не делают.
+        SpeechEngines.release()
         androidTts.shutdown()
         super.onDestroy()
     }

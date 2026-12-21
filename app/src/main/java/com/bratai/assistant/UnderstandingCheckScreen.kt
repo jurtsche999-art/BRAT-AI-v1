@@ -14,6 +14,7 @@ import com.bratai.assistant.check.UnderstandingCheck
 import com.bratai.assistant.query.QuestionClassifier
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
+import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.theme.Theme
 
@@ -47,7 +48,8 @@ class UnderstandingCheckScreen : Activity() {
         window.navigationBarColor = Theme.BG
 
         modelManager = SherpaModelManager(this)
-        sherpaEngine = SherpaRecognizerEngine(this)
+        // Общий движок приложения: своя onnx-сессия здесь не поднимается.
+        sherpaEngine = SpeechEngines.recognizer(this)
 
         loadDictionary()
         loadClassifierWords()
@@ -267,6 +269,10 @@ class UnderstandingCheckScreen : Activity() {
             return
         }
 
+        // Движок общий: чужой сеанс (главный экран) гасим, иначе второй
+        // startListening молча откажет, пока микрофон занят.
+        sherpaEngine.stop()
+
         busy = true
 
         statusView.text = "${index + 1}. Слушаю: \"${reference.phrase}\""
@@ -365,7 +371,8 @@ class UnderstandingCheckScreen : Activity() {
     }
 
     override fun onDestroy() {
-        sherpaEngine.releaseModel()
+        // Движок общий: освобождает владелец (MainActivity.onDestroy), здесь только стоп.
+        sherpaEngine.stop()
         super.onDestroy()
     }
 }

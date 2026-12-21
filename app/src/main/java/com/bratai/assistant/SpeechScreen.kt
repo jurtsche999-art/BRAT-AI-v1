@@ -18,6 +18,7 @@ import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
+import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.components.RowIcon
@@ -58,7 +59,9 @@ class SpeechScreen : Activity() {
         modelManager = SherpaModelManager(this)
         llmModels = LlmModelManager(this)
         voiceRepository = VoiceRepository(this)
-        piperTts = PiperTtsEngine(this, voiceRepository)
+        // Общий на приложение голос: свой экземпляр здесь никогда не освобождался
+        // и каждая «Прослушать» поднимала ещё одну модель VITS в памяти.
+        piperTts = SpeechEngines.piper(this)
 
         window.statusBarColor = Color.rgb(10, 11, 13)
         window.navigationBarColor = Color.rgb(10, 11, 13)
@@ -630,13 +633,14 @@ scroll.fitsSystemWindows = true
             return
         }
 
-        val engine = sherpaEngine ?: SherpaRecognizerEngine(this).also {
-            it.loadModel()
-            sherpaEngine = it
-        }
+        // Движок общий с MainActivity: сначала гасим его сеанс, иначе второй
+        // startListening молча откажет, пока первый держит микрофон.
+        val engine = SpeechEngines.recognizer(this)
+        sherpaEngine = engine
+        engine.stop()
 
-        if (!engine.isAvailable()) {
-            statusView.text = "Модель не открылась"
+        if (!engine.isLoaded() && !engine.loadModel()) {
+            statusView.text = if (engine.isAvailable()) "Модель не открылась" else "Сначала скачай модель"
             return
         }
 
@@ -706,7 +710,9 @@ scroll.fitsSystemWindows = true
     }
 
     override fun onDestroy() {
-        sherpaEngine?.releaseModel()
+        // Движок общий: освобождает владелец (MainActivity.onDestroy). Здесь только
+        // закрываем свой сеанс микрофона, если проверка не была остановлена кнопкой.
+        sherpaEngine?.stop()
         sherpaEngine = null
         super.onDestroy()
     }
