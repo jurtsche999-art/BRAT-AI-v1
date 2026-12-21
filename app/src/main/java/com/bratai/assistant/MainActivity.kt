@@ -69,7 +69,8 @@ class MainActivity : Activity() {
     private lateinit var llmRouter: LlmRouter
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
-    private lateinit var androidTts: AndroidTtsEngine
+    // hwui: системный TTS создаётся лениво (не в onCreate) — поэтому nullable.
+    private var androidTts: AndroidTtsEngine? = null
 
 
 
@@ -344,14 +345,26 @@ class MainActivity : Activity() {
             }
         }, { onSpeechDone() })
 
-        androidTts = AndroidTtsEngine(this, { ready ->
-            if (!ready) {
-                status.text = "Русский голос недоступен"
+        // hwui: системный TTS тоже поднимает аудио-стек на старте. Он нужен только как фолбэк —
+        // создаём лениво, после первого кадра, а не в onCreate.
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed && androidTts == null) {
+                androidTts = AndroidTtsEngine(this, { ready ->
+                    if (!ready) android.util.Log.w("BRAT", "Русский голос недоступен")
+                }, { onSpeechDone() })
             }
-        }, { onSpeechDone() })
+        }, 2000L)
 
-        // Прогрев: первая фраза не должна ждать инициализацию голоса.
-        piperTts.warmUp()
+        // hwui: прогрев Piper НЕ в onCreate. На старте он поднимает OfflineTts и звуковой стек MTK
+        // одновременно с первым кадром — и bionic убивает процесс на «destroyed mutex» в hwuiTask.
+        // Греем после первого кадра с задержкой; если пользователь успел тапнуть раньше — прогрев
+        // уже запущен тапом (см. startListening), повторно не стартуем.
+        mainHandler.postDelayed({
+            if (!isFinishing && !isDestroyed) piperTts.warmUp()
+        }, 1500L)
+
+        // hwui: «probe» — на старте НИЧЕГО не должно трогать AudioManager/AudioTrack.
+        // Раньше на этой строке косвенно поднимался звуковой стек в момент первого кадра.
         musicController = MusicController(this)
         volumeController = VolumeController(this)
 
@@ -1224,7 +1237,7 @@ class MainActivity : Activity() {
 
                     // Отменяем текущий ответ, чтобы не задвоить озвучку.
                     piperTts.stop()
-                    androidTts.stop()
+                    androidTts?.stop()
 
                     conversationMemory.addUserMessage(correction)
                     result.text = "Ты сказал: $correction"
@@ -1313,6 +1326,10 @@ class MainActivity : Activity() {
     // «на экране» → один раз спрашиваем.
 
     private fun startListening() {
+
+        // hwui: прогрев голоса по требованию — только после действия пользователя,
+        // никогда на старте приложения.
+        piperTts.warmUp()
 
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
@@ -1462,7 +1479,8 @@ class MainActivity : Activity() {
             conversationMemory.addAssistantMessage(text)
         }
 
-        val engine: TtsEngine = if (piperTts.isReady()) piperTts else androidTts
+        val fallback = androidTts
+        val engine: TtsEngine = if (piperTts.isReady() || fallback == null) piperTts else fallback
 
         lastSpokenPhrase = text
 
@@ -1482,9 +1500,9 @@ class MainActivity : Activity() {
         if (engine.isReady()) {
             mainScreen.setOrb(OrbState.SPEAKING)
             engine.speak(text, queueAdd)
-        } else if (androidTts.isReady()) {
+        } else if (fallback?.isReady() == true) {
             mainScreen.setOrb(OrbState.SPEAKING)
-            androidTts.speak(text, queueAdd)
+            fallback.speak(text, queueAdd)
         } else {
             status.text = "Голос недоступен"
             mainScreen.setOrb(OrbState.IDLE)
@@ -1715,7 +1733,7 @@ class MainActivity : Activity() {
         appIndex.stop()
         // Оба движка общие: освобождает только владелец — здесь. Экраны этого не делают.
         SpeechEngines.release()
-        androidTts.shutdown()
+        androidTts?.shutdown()
         super.onDestroy()
     }
 }

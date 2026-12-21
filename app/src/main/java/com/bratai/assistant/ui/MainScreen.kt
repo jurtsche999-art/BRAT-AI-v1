@@ -371,6 +371,11 @@ class MainScreen(
 
         private var cached: Bitmap? = null
 
+        // hwui: помним размеры, под которые построен кэш. onDraw мог прийти раньше onSizeChanged —
+        // тогда старый bitmap другого размера рисовался в чужой холст.
+        private var cachedWidth = 0
+        private var cachedHeight = 0
+
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
         override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -380,13 +385,14 @@ class MainScreen(
 
         private fun rebuild(width: Int, height: Int) {
 
-            cached?.recycle()
+            if (width <= 0 || height <= 0) return
 
-            val bitmap = Bitmap.createBitmap(
-                width.coerceAtLeast(1),
-                height.coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888
-            )
+            if (cachedWidth == width && cachedHeight == height && cached != null) return
+
+            cached?.recycle()
+            cached = null
+
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
 
             val canvas = Canvas(bitmap)
 
@@ -418,6 +424,8 @@ class MainScreen(
 
             canvas.drawCircle(width * 0.8f, height * 1.1f, coolRadius, cool)
 
+            cachedWidth = width
+            cachedHeight = height
             cached = bitmap
         }
 
@@ -428,9 +436,17 @@ class MainScreen(
 
         override fun onDraw(canvas: Canvas) {
 
-            cached?.let { bitmap ->
+            // hwui: рисуем кэш только если он построен под текущий размер холста.
+            val bitmap = cached
+            if (bitmap != null && !bitmap.isRecycled && cachedWidth == width && cachedHeight == height) {
                 canvas.drawBitmap(bitmap, 0f, 0f, paint)
-            } ?: canvas.drawColor(Theme.BG)
+            } else {
+                canvas.drawColor(Theme.BG)
+                if (width > 0 && height > 0 && cachedWidth != width || cachedHeight != height) {
+                    // Размер пришёл позже onDraw — построим кэш и перерисуем один раз.
+                    post { rebuild(width, height); invalidate() }
+                }
+            }
         }
     }
 }

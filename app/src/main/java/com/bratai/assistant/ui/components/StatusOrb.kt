@@ -52,6 +52,10 @@ class StatusOrb(context: Context) : View(context) {
 
     private var paused = false
 
+    // hwui: анимация не должна стартовать до первого кадра окна. Если true — ждём
+    // onWindowVisibilityChanged/первого attach и уже потом запускаем ValueAnimator.
+    private var windowReady = false
+
     init {
 
         micDrawable = try {
@@ -89,13 +93,27 @@ class StatusOrb(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         cancelAnimators()
+        // hwui: при отрыве от окна анимация не должна возобновляться сама при повторном attach —
+        // иначе она гонит кадры в уже уничтоженный HardwareRenderer.
+        paused = true
         super.onDetachedFromWindow()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!paused) {
+        // hwui: первый кадр окна ещё не готов — анимацию запускаем только по onWindowVisibilityChanged.
+        if (!paused && windowReady) {
             restartAnimators()
+        }
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE && !windowReady) {
+            windowReady = true
+            // hwui: откладываем старт анимации до следующего кадра — к этому моменту
+            // поверхность окна уже создана, гонки с первым кадром нет.
+            post { if (!paused && windowReady) restartAnimators() }
         }
     }
 
@@ -287,9 +305,6 @@ class StatusOrb(context: Context) : View(context) {
     private fun restartAnimators() {
 
         cancelAnimators()
-
-        // BISECT: все аниматоры выключены
-        if (true) return
 
         if (paused) return
 
