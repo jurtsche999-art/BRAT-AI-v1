@@ -46,14 +46,19 @@ class QaMemory(
                         ?.filterIsInstance<String>()
                         .orEmpty()
 
-                    if (obj["question"] == null || answers.isEmpty()) {
+                    // Одна битая запись не должна обнулять всю память:
+                    // раньше исключение здесь отдавало пустой список, и следующая
+                    // запись затирала файл целиком.
+                    val question = obj["question"] as? String ?: return@let null
+
+                    if (question.isBlank() || answers.isEmpty()) {
                         null
                     } else {
                         QaFact(
                             id = (obj["id"] as? Double)?.toLong()
                                 ?: (obj["id"] as? Long)
                                 ?: nextId,
-                            question = obj["question"] as String,
+                            question = question,
                             answers = answers,
                             source = obj["source"] as? String ?: "",
                             createdAt = (obj["createdAt"] as? Double)?.toLong()

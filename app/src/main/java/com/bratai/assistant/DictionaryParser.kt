@@ -135,6 +135,9 @@ object ActionMapper {
         "telegram", "vk", "viber", "max", "whatsapp"
     )
 
+    private val clockTime = Regex("(\\d{1,2}):(\\d{2})")
+    private val minutesAhead = Regex("через (\\d{1,3}) минут")
+
     fun map(section: String, action: String, phrase: String): AssistantCommand? {
 
         val a = action.lowercase().replace('ё', 'е')
@@ -203,7 +206,7 @@ object ActionMapper {
 
     private fun mapAlarm(a: String): AssistantCommand? {
 
-        val time = Regex("(\\d{1,2}):(\\d{2})").find(a)
+        val time = clockTime.find(a)
 
         if (a.contains("отключить будильник") || a.contains("убери будильник")) {
 
@@ -256,7 +259,7 @@ object ActionMapper {
             return AssistantCommand.SetTimer(3600L)
         }
 
-        val minutes = Regex("через (\\d{1,3}) минут").find(a)
+        val minutes = minutesAhead.find(a)
 
         if (minutes != null) {
             return AssistantCommand.SetTimer(minutes.groupValues[1].toLong() * 60L)

@@ -56,6 +56,17 @@ object PhoneticMatcher {
         'ю' to "ju", 'я' to "ja", 'ё' to "e"
     )
 
+    // Regex'ы — поля объекта, а не по одному на вызов: toPhoneticKey зовётся
+    // сотни раз за поиск приложения (по числу имён в индексе), и компиляция
+    // regex'ов на главном потоке была заметной паузой.
+    private val softSign = Regex("([бвгджзклмнпрстфхцчшщ])ь")
+    private val latinWAfterVowel = Regex("(?<=[aeiou])w")
+    private val latinWBeforeVowel = Regex("w(?=[aeiou])")
+    private val latinCSoft = Regex("c([eiy])")
+    private val latinYStart = Regex("^y")
+    private val latinPalatalU = Regex("(t|d|n|l|s|z|r)u")
+    private val latinHDropped = Regex("h(?=[aeiou])")
+
     private fun normalizeLatin(text: String): String {
 
         var value = text
@@ -71,21 +82,21 @@ object PhoneticMatcher {
         value = value.replace("z", "s")
         // «w»: в начале слова и перед/после согласной — «в» (whatsapp → вотсап),
         // между гласными — «у» (youtube → ютуб).
-        value = value.replace(Regex("(?<=[aeiou])w"), "u")
-        value = value.replace(Regex("w(?=[aeiou])"), "v")
+        value = value.replace(latinWAfterVowel, "u")
+        value = value.replace(latinWBeforeVowel, "v")
         value = value.replace("w", "v")
         // «c» перед e/i/y читается как «с» (youtube), иначе как «к» (telegram).
-        value = value.replace(Regex("c([eiy])"), "s$1")
+        value = value.replace(latinCSoft, "s$1")
         value = value.replace("c", "k")
         // «y» в начале слова — «ю» в русском чтении, в остальных местах «и».
-        value = value.replace(Regex("^y"), "")
+        value = value.replace(latinYStart, "")
         value = value.replace("y", "i")
         // «u» после палатального согласного читается «ю»: тьюб → tube.
-        value = value.replace(Regex("(t|d|n|l|s|z|r)u"), "$1ju")
+        value = value.replace(latinPalatalU, "$1ju")
         value = value.replace("jju", "ju")
 
         // «h» после гласной в английском не читается (whatsapp → вотсап).
-        value = value.replace(Regex("h(?=[aeiou])"), "")
+        value = value.replace(latinHDropped, "")
 
         // Гласные латинских названий после ключа приводим к той же редукции,
         // что даёт кириллица: «ozon» → «asan» (озон/азон), «youtube» → «jutub».
@@ -182,7 +193,7 @@ object PhoneticMatcher {
 
         var prepared = reduced
 
-        prepared = prepared.replace(Regex("([бвгджзклмнпрстфхцчшщ])ь"), "$1")
+        prepared = prepared.replace(softSign, "$1")
 
         // Диграфы «ю» после пары согласных.
         val builder = StringBuilder(prepared.length + 4)

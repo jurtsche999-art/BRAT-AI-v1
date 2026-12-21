@@ -264,6 +264,9 @@ class MainActivity : Activity() {
     }
     private var listeningActive = false
 
+    // Движок поднимается в фоне после тапа: второй тап не запускает вторую загрузку.
+    private var engineLoading = false
+
     // Защита от эха: не слушать, пока сами говорим, и не принимать
     // в качестве команды собственный только что произнесённый ответ.
     private var suspendedForSpeech = false
@@ -329,8 +332,12 @@ class MainActivity : Activity() {
 
         voiceRepository = VoiceRepository(this)
         piperTts = PiperTtsEngine(this, voiceRepository, { ready ->
-            if (!ready) {
-                status.text = "Голос Piper не поднялся, включу системный"
+            // Колбэк приходит из потока прогрева: View трогаем только из UI,
+            // иначе CalledFromWrongThreadException роняет приложение.
+            runOnUiThread {
+                if (!ready && !isDestroyed) {
+                    status.text = "Голос Piper не поднялся, включу системный"
+                }
             }
         }, { onSpeechDone() })
 
@@ -463,9 +470,10 @@ class MainActivity : Activity() {
         // Уведомления: объяснение при первом запуске после обновления.
         maybeShowNotificationExplanation()
 
-        // Модель Sherpa уже скачана — поднимаем движок сразу.
+        // Модель Sherpa уже скачана — поднимаем движок в фоне: onnx-сессия
+        // создаётся 1–3 с, и на главном потоке это был белый экран при старте.
         if (sherpaModels.isModelReady()) {
-            sherpaEngine.loadModel()
+            sherpaEngine.loadModelAsync { }
         }
 
         // Q/A-память: отдельный файл, сид при первом запуске версии.
@@ -511,6 +519,11 @@ class MainActivity : Activity() {
     private fun onPhraseRecognized(phrase: String) {
 
         consecutiveErrors = 0
+
+        // Одна фраза — один ответ: микрофон закрываем ДО ответа. Иначе движок
+        // слушает дальше, слышит собственную озвучку (эхо ловится не всегда),
+        // и жжёт ядро и батарею, пока экран открыт.
+        sherpaEngine.stop()
         listeningActive = false
 
         // Ручной тап: фраза всегда валидна, окно диалога только открываем.
@@ -544,6 +557,8 @@ class MainActivity : Activity() {
 
     private fun onErrorReceived(message: String) {
 
+        // Ошибка могла прийти из сеанса, который ещё держит микрофон — закрываем.
+        sherpaEngine.stop()
         listeningActive = false
 
         // Движок один — Sherpa; ошибка означает, что фраза не распознана.
@@ -1307,10 +1322,37 @@ class MainActivity : Activity() {
         }
 
         // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
-        if (!offlineReady()) {
+        if (!sherpaModels.isModelReady()) {
             status.text = "Нужна модель распознавания — экран «Голос»"
             mainScreen.setPill(PillState.READY, false)
             mainScreen.setOrb(OrbState.IDLE)
+            return
+        }
+
+        // Модель на месте, а движок ещё поднимается (старт приложения / первый тап):
+        // ждём в фоне и стартуем сами — на главном потоке сессию не создаём.
+        if (!sherpaEngine.isLoaded()) {
+
+            if (engineLoading) return
+
+            engineLoading = true
+            status.text = "Поднимаю движок распознавания..."
+            mainScreen.setPill(PillState.READY, false)
+
+            sherpaEngine.loadModelAsync { ready ->
+                runOnUiThread {
+                    engineLoading = false
+                    if (isDestroyed || !sherpaModels.isModelReady()) return@runOnUiThread
+
+                    if (ready) {
+                        startListening()
+                    } else {
+                        status.text = "Движок распознавания не поднялся — экран «Голос»"
+                        mainScreen.setOrb(OrbState.IDLE)
+                    }
+                }
+            }
+
             return
         }
 
@@ -1336,14 +1378,10 @@ class MainActivity : Activity() {
         cancelPendingListen()
 
         status.text = "Остановил"
-    }
 
-    // Офлайн-модель Sherpa: скачана → движок поднимается.
-    private fun offlineReady(): Boolean {
-
-        if (!sherpaModels.isModelReady()) return false
-
-        return sherpaEngine.loadModel()
+        // Пилюля и сфера — в покой: иначе после тапа «стоп» они продолжают пульсировать как «слушаю».
+        mainScreen.setPill(PillState.READY, false)
+        mainScreen.setOrb(OrbState.IDLE)
     }
 
     private fun networkLabel(): String {
@@ -1667,7 +1705,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        // Страховка эха не нужна: иначе через 10 с она дёрнет View уничтоженной Activity.
         mainHandler.removeCallbacks(llmIdleCheck)
+        mainHandler.removeCallbacks(speechWatchdog)
         llmEngine.shutdown()
         appIndex.stop()
         sherpaEngine.releaseModel()

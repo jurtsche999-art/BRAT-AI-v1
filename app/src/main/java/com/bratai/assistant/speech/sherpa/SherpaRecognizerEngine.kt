@@ -37,11 +37,19 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
     }
 
     private var recognizer: OnlineRecognizer? = null
-    private var stream: OnlineStream? = null
+
+    // Текущий сеанс. Поток-работник держит свой маркер: если после
+    // «тап → стоп → тап за 200 мс» поднялся новый сеанс, старый поток видит
+    // чужой маркер и выходит, а не крутится с освобождённым микрофоном.
+    private var session: Any? = null
 
     private var worker: Thread? = null
 
     @Volatile private var running = false
+
+    @Volatile private var released = false
+
+    private var loader: Thread? = null
 
     private var recorder: AudioRecord? = null
 
@@ -58,10 +66,16 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             File(dir, "tokens.txt").isFile
     }
 
-    // Готовит движок. true — можно слушать.
+    // Движок уже поднят (можно слушать без ожидания).
+    fun isLoaded(): Boolean = recognizer != null
+
+    // Готовит движок (блокирует на время создания onnx-сессии, 1–3 с).
+    // Для экранов, где UI готов подождать; для старта Activity — loadModelAsync.
+    @Synchronized
     fun loadModel(): Boolean {
 
         if (recognizer != null) return true
+        if (released) return false
         if (!isAvailable()) return false
 
         val dir = modelDir
@@ -100,6 +114,39 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         return recognizer != null
     }
 
+    // Фоновая загрузка: старт Activity и первый тап не ждут onnx-сессию.
+    // Повторный вызов во время загрузки не плодит сессии: ждёт того же результата.
+    fun loadModelAsync(onReady: (Boolean) -> Unit) {
+
+        synchronized(this) {
+            if (recognizer != null || released || !isAvailable()) {
+                val ready = recognizer != null
+                Thread({ onReady(ready) }, "brat-sherpa-load").start()
+                return
+            }
+        }
+
+        Thread({
+            // Уже грузится — не создаём вторую onnx-сессию, ждём первую.
+            synchronized(this) { loader }?.takeIf { it !== Thread.currentThread() }?.join(15_000)
+            val ready = try {
+                loadModel()
+            } catch (e: Throwable) {
+                android.util.Log.w("BRAT", "Sherpa фоном: ${e.message}")
+                false
+            }
+            try {
+                onReady(ready)
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "колбэк загрузки: ${e.message}")
+            }
+        }, "brat-sherpa-load").apply {
+            isDaemon = true
+            synchronized(this@SherpaRecognizerEngine) { loader = this }
+            start()
+        }
+    }
+
     // hotwords из assets/hotwords.txt кладём в кэш: движок читает файл с диска.
     private fun hotwordsFile(): File {
 
@@ -119,9 +166,13 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         return target
     }
 
+    @Synchronized
     fun releaseModel() {
 
+        released = true
+
         stop()
+
         recognizer?.release()
         recognizer = null
     }
@@ -136,7 +187,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         if (running) return
 
         if (!loadModel()) {
-            onError("локальная модель не скачана")
+            onError(if (isAvailable()) "движок распознавания не поднялся" else "локальная модель не скачана")
             return
         }
 
@@ -178,8 +229,17 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             return
         }
 
-        val session = engine.createStream()
-        stream = session
+        val sessionStream = try {
+            engine.createStream()
+        } catch (e: Throwable) {
+            android.util.Log.w("BRAT", "createStream: ${e.message}")
+            record.release()
+            onError("распознаватель не открылся")
+            return
+        }
+
+        val token = Any()
+        session = token
         recorder = record
         running = true
 
@@ -193,29 +253,33 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             try {
                 record.startRecording()
 
-                while (running) {
+                while (running && session === token) {
 
                     val read = record.read(samples, 0, samples.size)
-                    if (read <= 0) continue
+                    // После stop() снаружи read() отдаёт ошибку: не жгём ядро холостым циклом.
+                    if (read <= 0) {
+                        Thread.sleep(10)
+                        continue
+                    }
 
                     val floats = FloatArray(read) { samples[it] / 32768.0f }
 
-                    session.acceptWaveform(floats, SAMPLE_RATE)
+                    sessionStream.acceptWaveform(floats, SAMPLE_RATE)
 
-                    while (engine.isReady(session)) {
-                        engine.decode(session)
+                    while (engine.isReady(sessionStream)) {
+                        engine.decode(sessionStream)
                     }
 
-                    val text = engine.getResult(session).text
+                    val text = engine.getResult(sessionStream).text
 
-                    if (engine.isEndpoint(session)) {
+                    if (engine.isEndpoint(sessionStream)) {
 
                         if (text.isNotBlank() && text != delivered) {
                             delivered = text
                             onFinal(text.trim())
                         }
 
-                        engine.reset(session)
+                        engine.reset(sessionStream)
 
                     } else if (text.isNotBlank() && text != delivered) {
 
@@ -228,7 +292,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 }
 
                 // Остаток фразы при ручной остановке.
-                val tail = engine.getResult(session).text
+                val tail = engine.getResult(sessionStream).text
                 if (tail.isNotBlank() && tail != delivered) {
                     onFinal(tail.trim())
                 }
@@ -242,11 +306,20 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 } catch (e: Exception) {
                     android.util.Log.w("BRAT", "stop: ${e.message}")
                 }
-
-                // Поток сам отпускает поток распознавания: освобождать его снаружи,
-                // пока worker ещё внутри acceptWaveform, — гонка с падением натива.
-                session.release()
-                if (stream === session) stream = null
+                try {
+                    record.release()
+                } catch (e: Exception) {
+                    android.util.Log.w("BRAT", "release: ${e.message}")
+                }
+                // Поток сам отпускает поток распознавания и микрофон: освобождать их
+                // снаружи, пока worker ещё внутри acceptWaveform, — гонка с падением натива.
+                sessionStream.release()
+                // Сеанс умер сам (исключение), а не через stop(): снимаем флаг,
+                // иначе следующий startListening молча откажет из-за running=true.
+                if (session === token) {
+                    session = null
+                    running = false
+                }
             }
         }, "brat-sherpa-stt")
 
@@ -256,11 +329,14 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
     override fun stop() {
 
         running = false
+        session = null
 
         val record = recorder
+        recorder = null
 
         try {
             if (record?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                // Снимает блокировку read() в worker — тот выходит по running=false.
                 record.stop()
             }
         } catch (e: Exception) {
@@ -270,14 +346,15 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         val thread = worker
         worker = null
 
-        // Ждём поток, но не дольше 1,5 с: он сам отпустит stream в finally.
+        // Ждём поток, но не дольше 1,5 с: дальше он сам отпустит микрофон в finally.
         try {
             thread?.join(1500)
         } catch (e: InterruptedException) {
             android.util.Log.w("BRAT", "ожидание потока: ${e.message}")
         }
 
-        record?.release()
-        recorder = null
+        if (thread?.isAlive != true) {
+            record?.release()
+        }
     }
 }

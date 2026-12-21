@@ -186,6 +186,13 @@ object PriorityRouter {
         }
     }
 
+    // Шаблоны поиска — поля, не по 5 компиляций на каждую фразу.
+    private val openSearchOnly = Regex("^(?:открой|открыть|запусти|запустить)\\s+(?:поиск|браузер|интернет)(?:\\s+в\\s+интернете)?\\s*$")
+    private val findInet = Regex("^найди\\s+(?:мне\\s+)?в\\s+интернете\\s+(.+)$")
+    private val lookInet = Regex("^посмотри\\s+(?:мне\\s+)?в\\s+интернете\\s+(.+)$")
+    private val searchInet = Regex("^поищи\\s+(.+?)\\s+в\\s+интернете\\s*$")
+    private val googleIt = Regex("^погугли\\s+(.+)$")
+
     // Явный поиск в интернете → браузер. Возвращает запрос (может быть пуст).
     private fun webSearchQuery(phrase: String): String? {
 
@@ -194,24 +201,18 @@ object PriorityRouter {
         if (text.isEmpty()) return null
 
         // «открой поиск / браузер / интернет [в интернете]» — просто открыть.
-        if (Regex("^(?:открой|открыть|запусти|запустить)\\s+(?:поиск|браузер|интернет)(?:\\s+в\\s+интернете)?\\s*$")
-                .containsMatchIn(text)
-        ) {
+        if (openSearchOnly.containsMatchIn(text)) {
             return ""
         }
 
         // «найди в интернете X», «посмотри в интернете X», «поищи X в интернете».
-        Regex("^найди\\s+(?:мне\\s+)?в\\s+интернете\\s+(.+)$")
-            .find(text)?.let { return it.groupValues[1].trim() }
+        findInet.find(text)?.let { return it.groupValues[1].trim() }
 
-        Regex("^посмотри\\s+(?:мне\\s+)?в\\s+интернете\\s+(.+)$")
-            .find(text)?.let { return it.groupValues[1].trim() }
+        lookInet.find(text)?.let { return it.groupValues[1].trim() }
 
-        Regex("^поищи\\s+(.+?)\\s+в\\s+интернете\\s*$")
-            .find(text)?.let { return it.groupValues[1].trim() }
+        searchInet.find(text)?.let { return it.groupValues[1].trim() }
 
-        Regex("^погугли\\s+(.+)$")
-            .find(text)?.let { return it.groupValues[1].trim() }
+        googleIt.find(text)?.let { return it.groupValues[1].trim() }
 
         return null
     }
@@ -224,12 +225,16 @@ object PriorityRouter {
         return text.contains(" и ") || text.contains("потом ") || text.contains("затем ")
     }
 
+    // Regex'ы — поля: normalize зовётся 5–6 раз за каждую фразу на главном потоке.
+    private val noise = Regex("[^а-яёa-z0-9\\s]")
+    private val spaces = Regex("\\s+")
+
     private fun normalize(phrase: String): String {
 
         return phrase
             .lowercase()
-            .replace(Regex("[^а-яёa-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(noise, " ")
+            .replace(spaces, " ")
             .trim()
             .removePrefix("брат ")
             .trim()

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import com.bratai.assistant.JsonCodec
 import java.io.File
+import java.io.FileFilter
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -108,7 +109,9 @@ class SherpaModelManager(private val context: Context) {
 
     fun sizeText(): String {
 
-        val total = modelDir().listFiles()?.sumOf { it.length() } ?: 0L
+        // Только файлы модели: недокачанный .part в размер не считаем.
+        val total = modelDir().listFiles(FileFilter { file -> !file.name.endsWith(".part") })
+            ?.sumOf { it.length() } ?: 0L
         return (total / 1024 / 1024).toString() + " МБ"
     }
 
@@ -132,6 +135,10 @@ class SherpaModelManager(private val context: Context) {
             onDone(false, "Не смог создать папку модели")
             return
         }
+
+        // Хвосты прошлых неудачных загрузок (процесс убили посреди записи):
+        // до 90 МБ на диске, в готовность модели не входят, но место занимают.
+        dir.listFiles(FileFilter { file -> file.name.endsWith(".part") })?.forEach { it.delete() }
 
         val totalBytes = expected.sumOf { it.sizeBytes }
         var doneBytes = 0L
@@ -237,17 +244,27 @@ class SherpaModelManager(private val context: Context) {
             )
 
             val target = File(dir, file.name)
+            // Пишем во временный и переименовываем: недочитанный файл не остаётся
+            // под именем модели (иначе «модель есть, но не запускается»).
+            val temp = File(dir, file.name + ".part")
 
             try {
                 context.contentResolver.openInputStream(childUri)?.use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
+                    FileOutputStream(temp).use { output -> input.copyTo(output) }
                 } ?: run {
                     onDone(false, "В папке нет файла ${file.name}")
                     return
                 }
             } catch (e: Exception) {
                 android.util.Log.w("BRAT", "импорт ${file.name}: ${e.message}")
+                temp.delete()
                 onDone(false, "Не смог прочитать ${file.name}")
+                return
+            }
+
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                onDone(false, "Не смог сохранить ${file.name}")
                 return
             }
 

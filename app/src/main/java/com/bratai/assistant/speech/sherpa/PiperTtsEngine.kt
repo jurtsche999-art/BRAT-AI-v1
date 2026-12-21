@@ -20,13 +20,33 @@ class PiperTtsEngine(
     private val onSpeakDone: () -> Unit = {}
 ) : TtsEngine, TtsSpeaker {
 
-    private var tts: OfflineTts? = null
+    // initLock держится только на время создания движка (2–3 с): второй
+    // вызывающий (прогрев + «Прослушать») ждёт и получает ГОТОВЫЙ движок,
+    // а не поднимает вторую onnx-сессию поверх первой.
+    private val initLock = Any()
 
-    private var player: AudioTrack? = null
+    // engineLock — короткие операции с tts/busy/retire, без ожидания синтеза.
+    private val engineLock = Any()
+
+    @Volatile private var tts: OfflineTts? = null
+
+    // Движок, который ждёт освобождения: switchVoice/release пришли, пока worker внутри generate().
+    private var retire: OfflineTts? = null
+
+    // Worker сейчас внутри generate()/play() — движок отпускать нельзя.
+    private var busy = false
+
+    // Смена голоса в момент прогрева: старый результат никому не нужен.
+    @Volatile private var generation = 0
+
+    // Номер реплики: stopNow() во время синтеза делает результат устаревшим.
+    @Volatile private var utterance = 0
 
     @Volatile private var released = false
 
     @Volatile private var warming = false
+
+    private var player: AudioTrack? = null
 
     private val queue = TtsQueue(
         speaker = this,
@@ -37,7 +57,7 @@ class PiperTtsEngine(
     fun warmUp() {
 
         // Прогрев уже идёт — второй поток не нужен (speak() зовёт warmUp без блокировки).
-        if (warming || tts != null || released) return
+        if (warming || isReady() || released) return
 
         warming = true
 
@@ -48,6 +68,8 @@ class PiperTtsEngine(
                 if (!ready) {
                     android.util.Log.w("BRAT", "Piper не поднялся: нет голоса")
                 }
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "Piper прогрев: ${e.message}")
             } finally {
                 warming = false
             }
@@ -59,24 +81,53 @@ class PiperTtsEngine(
 
     fun switchVoice() {
         // Голос сменили — старый движок освобождаем, новый поднимется лениво.
+        generation++
         stop()
-        tts?.release()
-        tts = null
+        synchronized(engineLock) {
+            val old = tts
+            tts = null
+            // Worker ещё синтезирует старым движком: отпустим, когда выйдет (в speakNow).
+            if (busy) retire = old ?: retire else old?.release()
+        }
     }
 
     private fun ensureTts(): Boolean {
 
-        if (released) return false
-        if (tts != null) return true
+        synchronized(initLock) {
 
-        val voice = voiceRepository.selectedVoice() ?: return false
+            // Пока грузили, голос могли сменить — проверяем результат, а не верим ему.
+            repeat(2) {
 
-        return try {
-            tts = createTts(voice)
-            true
-        } catch (e: Throwable) {
-            android.util.Log.w("BRAT", "Piper init: ${e.message}")
-            false
+                if (released) return false
+
+                synchronized(engineLock) {
+                    val current = tts
+                    if (current != null) return true
+                }
+
+                val voice = voiceRepository.selectedVoice() ?: return false
+
+                val myGeneration = generation
+
+                val created = try {
+                    createTts(voice)
+                } catch (e: Throwable) {
+                    android.util.Log.w("BRAT", "Piper init: ${e.message}")
+                    null
+                }
+
+                synchronized(engineLock) {
+                    if (!released && myGeneration == generation && tts == null) {
+                        tts = created
+                    } else {
+                        created?.release()
+                    }
+                }
+
+                if (created == null) return false
+            }
+
+            return isReady()
         }
     }
 
@@ -128,29 +179,59 @@ class PiperTtsEngine(
 
     override fun speakNow(text: String) {
 
-        val engine = tts ?: return
+        // Движок и флаг busy берём одной операцией: switchVoice() не отпустит
+        // движок между чтением ссылки и началом синтеза.
+        val engine = synchronized(engineLock) {
+            val current = tts
+            busy = current != null
+            current
+        }
 
-        val startedAt = System.currentTimeMillis()
-
-        val audio = engine.generate(text = text, sid = 0, speed = 1.0f)
-
-        if (audio.samples.isEmpty()) {
+        if (engine == null) {
+            // Голос уже сменили/прибрали — реплика тихо пропадает, ждущий не зависнет.
             onSpeakDone()
             return
         }
 
-        play(audio.samples, audio.sampleRate)
+        val ticket = utterance
 
-        android.util.Log.w(
-            "BRAT",
-            "tts: ${text.length} символов, синтез ${System.currentTimeMillis() - startedAt} мс, " +
-                "${audio.samples.size * 1000 / audio.sampleRate} мс звука"
-        )
+        try {
 
-        onSpeakDone()
+            val startedAt = System.currentTimeMillis()
+
+            val audio = engine.generate(text = text, sid = 0, speed = 1.0f)
+
+            // Пока шёл синтез, пришёл stop()/замена — устаревшую реплику не играем.
+            if (ticket == utterance && !released && audio.samples.isNotEmpty()) {
+
+                play(audio.samples, audio.sampleRate)
+
+                android.util.Log.w(
+                    "BRAT",
+                    "tts: ${text.length} символов, синтез ${System.currentTimeMillis() - startedAt} мс, " +
+                        "${audio.samples.size * 1000 / audio.sampleRate} мс звука"
+                )
+            }
+
+        } finally {
+
+            synchronized(engineLock) {
+                busy = false
+                // Ждущий освобождения движок: worker вышел из generate — можно.
+                retire?.let { waiting ->
+                    retire = null
+                    waiting.release()
+                }
+            }
+
+            onSpeakDone()
+        }
     }
 
     override fun stopNow() {
+
+        // Синтез прервать нельзя — но его результат уже никому не нужен.
+        utterance++
 
         try {
             player?.pause()
@@ -222,8 +303,17 @@ class PiperTtsEngine(
 
         released = true
         stop()
-        tts?.release()
-        tts = null
+        generation++
+        synchronized(engineLock) {
+            val old = tts
+            tts = null
+            if (busy) {
+                // Worker внутри generate(): отпустит в speakNow/finally.
+                retire = old ?: retire
+            } else {
+                old?.release()
+            }
+        }
     }
 
     // Проверка готовности голоса без загрузки модели.

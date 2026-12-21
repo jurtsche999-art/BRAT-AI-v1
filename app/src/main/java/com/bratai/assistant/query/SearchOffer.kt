@@ -95,42 +95,43 @@ object SearchOffer {
             return Decision.OPEN
         }
 
-        val tokens = text.split(" ")
-
-        val yes = yesTriggers.any { trigger ->
-            if (trigger.contains(' ')) text.contains(trigger) else tokens.contains(trigger)
-        }
-
-
-
-        if (yes) {
+        // Ответ на предложение — фраза целиком из триггеров и филлеров («да»,
+        // «ну открывай уже»). «Открой телеграм» — команда, а не «да»: иначе
+        // живое предложение поиска съедает любую команду с глаголом открытия.
+        if (isReply(text, yesTriggers)) {
             return Decision.OPEN
         }
 
-        val no = noTriggers.any { trigger ->
-            if (trigger.contains(' ')) text.contains(trigger) else tokens.contains(trigger)
-        }
-
-        if (no) {
+        if (isReply(text, noTriggers)) {
             return Decision.DECLINE
         }
 
         return Decision.NOT_A_TRIGGER
     }
 
-    private fun matchTrigger(
-        trigger: String,
-        text: String,
-        tokens: List<String>
-    ): Boolean {
+    // Слова-обёртки вокруг триггера («ну», «уже», «пожалуйста») — тоже ответ, не команда.
+    private val fillers = setOf(
+        "ну", "уже", "же", "ка", "пожалуйста", "хорошо", "ладно",
+        "ок", "окей", "спасибо", "давайте"
+    )
 
-        if (trigger.isEmpty()) return false
+    // Фраза состоит только из триггеров (одно- и многословных) и филлеров.
+    private fun isReply(text: String, triggers: List<String>): Boolean {
 
-        if (trigger.contains(' ')) {
-            return text.contains(trigger)
+        var rest = " $text "
+        var hit = false
+
+        triggers.forEach { trigger ->
+            if (trigger.contains(' ') && rest.contains(" $trigger ")) {
+                hit = true
+                rest = rest.replace(" $trigger ", "  ")
+            }
         }
 
-        return tokens.contains(trigger)
+        val tokens = rest.split(' ').filter { it.isNotEmpty() }
+        val onlyKnown = tokens.all { it in fillers || it in triggers }
+
+        return onlyKnown && (hit || tokens.any { it in triggers })
     }
 
     // Чистый запрос: без «брат», филлеров.

@@ -12,6 +12,11 @@ class AppIndex(private val context: Context?) {
 
         const val ASSET_ALIASES = "app_aliases.json"
 
+        // Regex'ы — в полях: normalizeAlias зовётся на каждое имя индекса при поиске.
+        private val aliasPair = Regex("\"([^\"]*)\"\\s*:\\s*\"([^\"]*)\"")
+        private val aliasNoise = Regex("[^а-яa-z0-9 ]")
+        private val aliasSpaces = Regex("\\s+")
+
         // Разбор app_aliases.json (плоский объект «как говорят» → «как называется»).
         fun parseAliases(json: String): Map<String, String> {
 
@@ -19,7 +24,7 @@ class AppIndex(private val context: Context?) {
 
             val body = json.trim().removePrefix("{").removeSuffix("}")
 
-            Regex("\"([^\"]*)\"\\s*:\\s*\"([^\"]*)\"").findAll(body).forEach { match ->
+            aliasPair.findAll(body).forEach { match ->
                 val spoken = match.groupValues[1].trim()
                 val label = match.groupValues[2].trim()
                 if (spoken.isNotEmpty() && label.isNotEmpty()) {
@@ -49,8 +54,8 @@ class AppIndex(private val context: Context?) {
         fun normalizeAlias(text: String): String =
             text.lowercase()
                 .replace('ё', 'е')
-                .replace(Regex("[^а-яa-z0-9 ]"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(aliasNoise, " ")
+                .replace(aliasSpaces, " ")
                 .trim()
                 .removePrefix("приложение ")
                 .removePrefix("программу ")
@@ -126,15 +131,33 @@ class AppIndex(private val context: Context?) {
     }
 
     // Фоновое обновление: пока индекса нет, вызывающий работает по старым правилам.
+    // Серия событий (установка/удаление пачки пакетов) не плодит потоки с полным перебором:
+    // пока один перебор идёт, повтор запроса складывается в очередь и выполняется один раз.
+    @Volatile private var refreshing = false
+
+    @Volatile private var refreshQueued = false
+
     fun refreshInBackground(loader: () -> List<App>) {
+
+        if (refreshing) {
+            refreshQueued = true
+            return
+        }
+
+        refreshing = true
 
         Thread({
 
             try {
-                val raw = loader()
-                refreshNow(raw, aliases)
+                do {
+                    refreshQueued = false
+                    val raw = loader()
+                    refreshNow(raw, aliases)
+                } while (refreshQueued)
             } catch (e: Exception) {
                 android.util.Log.w("BRAT", "индекс приложений: ${e.message}")
+            } finally {
+                refreshing = false
             }
         }, "brat-app-index").start()
     }
