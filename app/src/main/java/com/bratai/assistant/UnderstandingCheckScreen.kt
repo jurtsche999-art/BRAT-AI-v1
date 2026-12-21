@@ -16,6 +16,7 @@ import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.ui.components.AccentButton
+import com.bratai.assistant.ui.UiCall
 import com.bratai.assistant.ui.theme.Theme
 
 // Экран «Проверка понимания»: 30 эталонных фраз. Тап по фразе → Sherpa слушает →
@@ -279,15 +280,15 @@ class UnderstandingCheckScreen : Activity() {
 
         sherpaEngine.startListening(
             onPartial = { partial ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = "${index + 1}. Слышу: $partial"
                 }
             },
             onFinal = { recognized ->
-                runOnUiThread { finishCheck(reference, index, recognized) }
+                UiCall.call(this) ui@{ finishCheck(reference, index, recognized) }
             },
             onError = { message ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     busy = false
                     statusView.text = "${index + 1}. $message"
                 }

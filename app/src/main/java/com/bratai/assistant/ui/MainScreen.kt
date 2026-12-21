@@ -371,11 +371,20 @@ class MainScreen(
 
         private var cached: Bitmap? = null
 
+        // hwui: размеры, для которых кэш уже готов. TextureView может вызвать
+        // onDraw раньше onSizeChanged — тогда bitmap пересоздаём под нужный размер
+        // (устаревший битмап не рисуем), а при первом attach onSizeChanged не повторяем.
+        private var cachedWidth = 0
+
+        private var cachedHeight = 0
+
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
 
         override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
             super.onSizeChanged(width, height, oldWidth, oldHeight)
-            rebuild(width, height)
+            if (width > 0 && height > 0 && (width != cachedWidth || height != cachedHeight)) {
+                rebuild(width, height)
+            }
         }
 
         private fun rebuild(width: Int, height: Int) {
@@ -419,6 +428,8 @@ class MainScreen(
             canvas.drawCircle(width * 0.8f, height * 1.1f, coolRadius, cool)
 
             cached = bitmap
+            cachedWidth = width
+            cachedHeight = height
         }
 
         init {
@@ -428,9 +439,14 @@ class MainScreen(
 
         override fun onDraw(canvas: Canvas) {
 
-            cached?.let { bitmap ->
+            // hwui: рисуем только bitmap под текущий размер холста, иначе — ровный фон.
+            val bitmap = cached
+
+            if (bitmap != null && canvas.width == cachedWidth && canvas.height == cachedHeight) {
                 canvas.drawBitmap(bitmap, 0f, 0f, paint)
-            } ?: canvas.drawColor(Theme.BG)
+            } else {
+                canvas.drawColor(Theme.BG)
+            }
         }
     }
 }

@@ -78,13 +78,21 @@ class StatusPill(context: Context) : LinearLayout(context) {
         label.text = text
     }
 
+    // hwui: та же дисциплина, что у сферы — detach гасит пульсацию и она не
+    // возвращается сама, пока окно снова не станет живым.
+    override fun onDetachedFromWindow() {
+        pulseAnimator?.cancel()
+        pulseAnimator = null
+        dot.setPulse(1f)
+        super.onDetachedFromWindow()
+    }
+
     private fun setPulsing(pulsing: Boolean) {
 
         pulseAnimator?.cancel()
         pulseAnimator = null
 
-        // BISECT: пульсация выключена
-        if (true) {
+        if (!pulsing) {
             dot.setPulse(1f)
             return
         }

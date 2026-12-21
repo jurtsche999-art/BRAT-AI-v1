@@ -23,6 +23,7 @@ import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.components.RowIcon
 import com.bratai.assistant.ui.components.SegmentedControl
+import com.bratai.assistant.ui.UiCall
 import com.bratai.assistant.ui.theme.Theme
 
 // Экран «Голос и распознавание»: режимы распознавания и голоса,
@@ -432,10 +433,10 @@ scroll.fitsSystemWindows = true
         voiceRepository.download(
             voice = voice,
             onProgress = { percent ->
-                runOnUiThread { statusView.text = "Голос: $percent%" }
+                UiCall.call(this) ui@{ statusView.text = "Голос: $percent%" }
             },
             onDone = { ok, message ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = message
                     refreshVoices()
                     if (ok) {
@@ -469,10 +470,10 @@ scroll.fitsSystemWindows = true
 
         Thread({
             val ready = piper.prepare()
-            runOnUiThread {
+            UiCall.call(this) ui@{
                 if (!ready) {
                     statusView.text = "Голос не поднялся"
-                    return@runOnUiThread
+                    return@ui
                 }
 
                 val phrase = "Это " + voice.title.substringBefore(' ') + ". Слышно хорошо?"
@@ -530,10 +531,10 @@ scroll.fitsSystemWindows = true
 
         llmModels.download(
             onProgress = { percent ->
-                runOnUiThread { statusView.text = "Мозг: $percent%" }
+                UiCall.call(this) ui@{ statusView.text = "Мозг: $percent%" }
             },
             onDone = { ok, message ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = message
                     refreshLlmRow()
                 }
@@ -597,7 +598,7 @@ scroll.fitsSystemWindows = true
 
         modelManager.download(
             onProgress = { percent ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = if (percent >= 0) {
                         "Скачиваю: $percent%"
                     } else {
@@ -606,7 +607,7 @@ scroll.fitsSystemWindows = true
                 }
             },
             onDone = { ok, message ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = message
                     refreshModelRow()
                 }
@@ -648,17 +649,17 @@ scroll.fitsSystemWindows = true
 
         engine.startListening(
             onPartial = { partial ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = "Слышу: $partial"
                 }
             },
             onFinal = { phrase ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = "Sherpa распознал: $phrase"
                 }
             },
             onError = { message ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     statusView.text = "Проверка: $message"
                 }
             }
@@ -688,7 +689,7 @@ scroll.fitsSystemWindows = true
         statusView.text = "Копирую файлы модели..."
 
         modelManager.importFromTree(data.data!!) { ok, message ->
-            runOnUiThread {
+            UiCall.call(this) ui@{
                 statusView.text = message
                 refreshModelRow()
             }

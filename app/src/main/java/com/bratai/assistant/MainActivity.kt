@@ -49,6 +49,7 @@ import com.bratai.assistant.notifications.NotificationParser
 import com.bratai.assistant.phrases.DynamicPhrases
 import com.bratai.assistant.phrases.PhraseBank
 import com.bratai.assistant.ui.MainScreen
+import com.bratai.assistant.ui.UiCall
 import com.bratai.assistant.ui.OrbState
 import com.bratai.assistant.ui.PillState
 import com.bratai.assistant.ui.NetworkLabel
@@ -301,6 +302,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // hwui: страховка «экран жив» для всех экранов через ActivityLifecycleCallbacks.
+        UiCall.install(application)
+
         conversationContext.initialize(this)
 
         conversationMemory = ConversationMemory(this)
@@ -335,9 +339,9 @@ class MainActivity : Activity() {
 
         voiceRepository = VoiceRepository(this)
         piperTts = SpeechEngines.piper(this, { ready ->
-            // Колбэк приходит из потока прогрева: View трогаем только из UI,
-            // иначе CalledFromWrongThreadException роняет приложение.
-            runOnUiThread {
+            // Колбэк приходит из потока прогрева: View трогаем только из UI
+            // и только пока экран жив, иначе гонка с уничтоженным окном (hwui).
+            UiCall.call(this@MainActivity) ui@{
                 if (!ready && !isDestroyed) {
                     status.text = "Голос Piper не поднялся, включу системный"
                 }
@@ -944,7 +948,8 @@ class MainActivity : Activity() {
 
                 llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
 
-                    runOnUiThread {
+                    // Модель отвечает через секунды: экран к тому моменту может быть мёртв.
+                    UiCall.call(this) ui@{
 
                         if (llmAnswer != null) {
 
@@ -1343,9 +1348,9 @@ class MainActivity : Activity() {
             mainScreen.setPill(PillState.READY, false)
 
             sherpaEngine.loadModelAsync { ready ->
-                runOnUiThread {
+                UiCall.call(this) ui@{
                     engineLoading = false
-                    if (isDestroyed || !sherpaModels.isModelReady()) return@runOnUiThread
+                    if (!sherpaModels.isModelReady()) return@ui
 
                     if (ready) {
                         startListening()
@@ -1361,10 +1366,10 @@ class MainActivity : Activity() {
 
         sherpaEngine.startListening(
             onPartial = { partial ->
-                runOnUiThread { result.text = partial }
+                UiCall.call(this) ui@{ result.text = partial }
             },
-            onFinal = { phrase -> runOnUiThread { onPhraseRecognized(phrase) } },
-            onError = { message -> runOnUiThread { onErrorReceived(message) } }
+            onFinal = { phrase -> UiCall.call(this) ui@{ onPhraseRecognized(phrase) } },
+            onError = { message -> UiCall.call(this) ui@{ onErrorReceived(message) } }
         )
 
         listeningActive = true
@@ -1538,7 +1543,7 @@ class MainActivity : Activity() {
     // Голос закончился — сфера в покой, прослушивание возобновляется.
     private fun onSpeechDone() {
 
-        runOnUiThread {
+        UiCall.call(this) ui@{
             mainHandler.removeCallbacks(speechWatchdog)
             suspendedForSpeech = false
             lastSpeechDoneAt = System.currentTimeMillis()

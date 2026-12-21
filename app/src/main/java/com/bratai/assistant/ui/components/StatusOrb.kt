@@ -88,15 +88,17 @@ class StatusOrb(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        // hwui: View ушёл из окна — кадры больше не нужны ни при каких условиях.
+        paused = true
         cancelAnimators()
         super.onDetachedFromWindow()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!paused) {
-            restartAnimators()
-        }
+        // Возврат в окно возвращает и анимацию: окно заново живое.
+        paused = false
+        restartAnimators()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -288,9 +290,6 @@ class StatusOrb(context: Context) : View(context) {
 
         cancelAnimators()
 
-        // BISECT: все аниматоры выключены
-        if (true) return
-
         if (paused) return
 
         // Кольцо: IDLE 18 с, LISTENING 6 с, THINKING 3 с, SPEAKING 6 с.
@@ -301,6 +300,12 @@ class StatusOrb(context: Context) : View(context) {
             OrbState.SPEAKING -> 6000L
             OrbState.IDLE -> 18000L
         }
+
+        // hwui: на один View — один набор аниматоров; уже идущие останавливаем
+        // до создания новых, иначе старые продолжают гнать кадры в уничтоженное окно.
+        ringAnimator?.cancel()
+        pulseAnimator?.cancel()
+        beatAnimator?.cancel()
 
         ringAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
             duration = ringPeriod
