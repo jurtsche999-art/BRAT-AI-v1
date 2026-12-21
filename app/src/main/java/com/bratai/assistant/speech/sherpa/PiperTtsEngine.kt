@@ -135,12 +135,15 @@ class PiperTtsEngine(
 
         val configFromAssets = voice.bundled
 
+        // espeak-ng-data ВСЕГДА с диска (absolute path): из assets путь даёт exit(-1) в sherpa.
+        val espeakDir = voiceRepository.ensureEspeakData()
+
         val config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
                     model = if (configFromAssets) voice.modelPath else voiceRepository.modelFile(voice).absolutePath,
                     tokens = if (configFromAssets) voice.tokensPath else voiceRepository.tokensFile(voice).absolutePath,
-                    dataDir = if (configFromAssets) voice.dataDirPath else voiceRepository.dataDir(voice).absolutePath
+                    dataDir = espeakDir.absolutePath
                 ),
                 numThreads = 2,
                 provider = "cpu"
@@ -150,7 +153,7 @@ class PiperTtsEngine(
         )
 
         return if (configFromAssets) {
-            // Голос в APK: читаем прямо из assets, диск не тратим.
+            // Голос в APK: модель и токены читаем из assets, espeak-данные — с диска.
             OfflineTts(assetManager = context.assets, config = config)
         } else {
             OfflineTts(config = config)

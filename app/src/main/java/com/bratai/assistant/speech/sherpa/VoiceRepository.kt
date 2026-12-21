@@ -105,10 +105,20 @@ class VoiceRepository(private val context: Context) {
     fun tokensFile(voice: PiperVoice): File = File(voiceDir(voice), "tokens.txt")
 
     // espeak-ng-data общая для всех русских голосов.
-    fun dataDir(voice: PiperVoice): File =
-        if (voice.bundled) File(voice.dataDirPath) else espeakDataDir()
+    // ВАЖНО (краш 21.12): sherpa требует АБСОЛЮТНЫЙ путь к espeak-ng-data на диске.
+    // Если передать путь внутри assets («piper/dmitri/espeak-ng-data»), espeak_Initialize
+    // не находит данные, возвращает ошибку, а sherpa вызывает exit(-1) — и приложение
+    // умирает с «destroyed mutex» в потоках hwui (см. InitEspeak в piper-phonemize-lexicon.cc).
+    // Поэтому даже для встроенного голоса данные копируются в filesDir.
+    fun dataDir(voice: PiperVoice): File = espeakDataDir()
 
     fun espeakDataDir(): File = File(File(context.filesDir, "piper"), "espeak-ng-data")
+
+    // Копирует espeak-ng-data из assets в filesDir (один раз) и возвращает папку.
+    fun ensureEspeakData(): File {
+        copyEspeakData()
+        return espeakDataDir()
+    }
 
     fun isInstalled(voice: PiperVoice): Boolean {
 
