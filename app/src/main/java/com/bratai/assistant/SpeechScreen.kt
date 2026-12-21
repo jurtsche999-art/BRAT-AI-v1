@@ -23,7 +23,6 @@ import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
 import com.bratai.assistant.ui.components.RowIcon
 import com.bratai.assistant.ui.components.SegmentedControl
-import com.bratai.assistant.ui.UiCall
 import com.bratai.assistant.ui.theme.Theme
 
 // Экран «Голос и распознавание»: режимы распознавания и голоса,
@@ -430,13 +429,16 @@ scroll.fitsSystemWindows = true
 
         statusView.text = "Скачиваю голос " + voice.title + "..."
 
+        // Сеть — только в фоне: на главном потоке HttpURLConnection падает
+        // с NetworkOnMainThreadException (в логе было «скачивание ...: null»).
+        Thread({
         voiceRepository.download(
             voice = voice,
             onProgress = { percent ->
-                UiCall.call(this) ui@{ statusView.text = "Голос: $percent%" }
+                runOnUiThread { statusView.text = "Голос: $percent%" }
             },
             onDone = { ok, message ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = message
                     refreshVoices()
                     if (ok) {
@@ -446,6 +448,7 @@ scroll.fitsSystemWindows = true
                 }
             }
         )
+        }, "brat-voice-dl").start()
     }
 
     private fun onPreviewVoice() {
@@ -470,10 +473,10 @@ scroll.fitsSystemWindows = true
 
         Thread({
             val ready = piper.prepare()
-            UiCall.call(this) ui@{
+            runOnUiThread {
                 if (!ready) {
                     statusView.text = "Голос не поднялся"
-                    return@ui
+                    return@runOnUiThread
                 }
 
                 val phrase = "Это " + voice.title.substringBefore(' ') + ". Слышно хорошо?"
@@ -529,17 +532,20 @@ scroll.fitsSystemWindows = true
 
         statusView.text = "Скачиваю мозг (752 МБ)..."
 
+        // Сеть — только в фоне.
+        Thread({
         llmModels.download(
             onProgress = { percent ->
-                UiCall.call(this) ui@{ statusView.text = "Мозг: $percent%" }
+                runOnUiThread { statusView.text = "Мозг: $percent%" }
             },
             onDone = { ok, message ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = message
                     refreshLlmRow()
                 }
             }
         )
+        }, "brat-llm-dl").start()
     }
 
     private fun onLlmDelete() {
@@ -596,9 +602,11 @@ scroll.fitsSystemWindows = true
 
         statusView.text = "Скачиваю..."
 
+        // Сеть — только в фоне (см. выше про NetworkOnMainThreadException).
+        Thread({
         modelManager.download(
             onProgress = { percent ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = if (percent >= 0) {
                         "Скачиваю: $percent%"
                     } else {
@@ -607,12 +615,13 @@ scroll.fitsSystemWindows = true
                 }
             },
             onDone = { ok, message ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = message
                     refreshModelRow()
                 }
             }
         )
+        }, "brat-model-dl").start()
     }
 
     // Одна фраза через Sherpa, без сети.
@@ -649,17 +658,17 @@ scroll.fitsSystemWindows = true
 
         engine.startListening(
             onPartial = { partial ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = "Слышу: $partial"
                 }
             },
             onFinal = { phrase ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = "Sherpa распознал: $phrase"
                 }
             },
             onError = { message ->
-                UiCall.call(this) ui@{
+                runOnUiThread {
                     statusView.text = "Проверка: $message"
                 }
             }
@@ -689,7 +698,7 @@ scroll.fitsSystemWindows = true
         statusView.text = "Копирую файлы модели..."
 
         modelManager.importFromTree(data.data!!) { ok, message ->
-            UiCall.call(this) ui@{
+            runOnUiThread {
                 statusView.text = message
                 refreshModelRow()
             }

@@ -64,7 +64,7 @@ class LlmModelManager(private val context: Context) {
         val json = try {
             context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "model_urls.json: ${e.message}")
+            android.util.Log.w("BRAT", "model_urls.json: ${e.message ?: e.javaClass.simpleName}")
             return null
         }
 
@@ -157,9 +157,9 @@ class LlmModelManager(private val context: Context) {
             connection.disconnect()
 
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "скачивание модели: ${e.message}")
+            android.util.Log.w("BRAT", "скачивание модели: ${e.message ?: e.javaClass.simpleName}")
             temp.delete()
-            onDone(false, "Не скачалось: ${e.message}")
+            onDone(false, "Не скачалось: ${e.message ?: e.javaClass.simpleName}")
             return
         }
 

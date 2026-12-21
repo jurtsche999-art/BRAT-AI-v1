@@ -89,7 +89,7 @@ class SherpaModelManager(private val context: Context) {
         val json = try {
             context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "model_urls.json: ${e.message}")
+            android.util.Log.w("BRAT", "model_urls.json: ${e.message ?: e.javaClass.simpleName}")
             return emptyList()
         }
 
@@ -192,9 +192,9 @@ class SherpaModelManager(private val context: Context) {
                 connection.disconnect()
 
             } catch (e: Exception) {
-                android.util.Log.w("BRAT", "скачивание ${file.name}: ${e.message}")
+                android.util.Log.w("BRAT", "скачивание ${file.name}: ${e.message ?: e.javaClass.simpleName}")
                 temp.delete()
-                onDone(false, "Не скачалось: ${file.name} (${e.message})")
+                onDone(false, "Не скачалось: ${file.name} (${e.message ?: e.javaClass.simpleName})")
                 return
             }
 
@@ -256,7 +256,7 @@ class SherpaModelManager(private val context: Context) {
                     return
                 }
             } catch (e: Exception) {
-                android.util.Log.w("BRAT", "импорт ${file.name}: ${e.message}")
+                android.util.Log.w("BRAT", "импорт ${file.name}: ${e.message ?: e.javaClass.simpleName}")
                 temp.delete()
                 onDone(false, "Не смог прочитать ${file.name}")
                 return
@@ -287,7 +287,7 @@ class SherpaModelManager(private val context: Context) {
             val marker = File(modelDir(), HASH_MARKER)
             marker.writeText(hashes.entries.joinToString("\n") { "${it.key} ${it.value}" } + "\n")
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "не записал sha256: ${e.message}")
+            android.util.Log.w("BRAT", "не записал sha256: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

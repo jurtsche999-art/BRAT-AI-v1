@@ -73,7 +73,7 @@ class VoiceRepository(private val context: Context) {
         val json = try {
             context.assets.open(ASSET_VOICES).bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "piper_voices.json: ${e.message}")
+            android.util.Log.w("BRAT", "piper_voices.json: ${e.message ?: e.javaClass.simpleName}")
             return emptyList()
         }
 
@@ -128,7 +128,7 @@ class VoiceRepository(private val context: Context) {
                 context.assets.open(voice.tokensPath).close()
                 true
             } catch (e: Exception) {
-                android.util.Log.w("BRAT", "встроенный голос: ${e.message}")
+                android.util.Log.w("BRAT", "встроенный голос: ${e.message ?: e.javaClass.simpleName}")
                 false
             }
         }
@@ -174,8 +174,8 @@ class VoiceRepository(private val context: Context) {
             copyEspeakData()
 
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "скачивание голоса ${voice.id}: ${e.message}")
-            onDone(false, "Не скачалось: ${e.message}")
+            android.util.Log.w("BRAT", "скачивание голоса ${voice.id}: ${e.message ?: e.javaClass.simpleName}")
+            onDone(false, "Не скачалось: ${e.message ?: e.javaClass.simpleName}")
             return
         }
 
