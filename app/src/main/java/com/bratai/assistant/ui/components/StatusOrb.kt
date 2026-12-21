@@ -288,6 +288,9 @@ class StatusOrb(context: Context) : View(context) {
 
         cancelAnimators()
 
+        // BISECT: все аниматоры выключены
+        if (true) return
+
         if (paused) return
 
         // Кольцо: IDLE 18 с, LISTENING 6 с, THINKING 3 с, SPEAKING 6 с.

@@ -83,7 +83,8 @@ class StatusPill(context: Context) : LinearLayout(context) {
         pulseAnimator?.cancel()
         pulseAnimator = null
 
-        if (!pulsing) {
+        // BISECT: пульсация выключена
+        if (true) {
             dot.setPulse(1f)
             return
         }
