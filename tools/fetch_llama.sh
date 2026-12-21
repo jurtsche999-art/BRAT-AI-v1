@@ -31,12 +31,34 @@ TMP="${TMPDIR:-/tmp}/llama-fetch-$$"
 rm -rf "$TMP"
 mkdir -p "$TMP"
 
-echo "скачиваю llama-4.2.0.jar"
-curl -sSL -o "$TMP/llama.jar" "$JAR_URL"
+LOCAL_JAR="$ROOT/app/libs/llama-4.2.0.jar"
+
+if [ -s "$LOCAL_JAR" ]; then
+    # jar лежит в репозитории — сеть не нужна (CI 21.12 падал на скачивании: 96 байт вместо jar).
+    cp "$LOCAL_JAR" "$TMP/llama.jar"
+    echo "llama-4.2.0.jar взят из репозитория: $(stat -c %s "$TMP/llama.jar") байт"
+else
+    echo "скачиваю llama-4.2.0.jar"
+    attempt=1
+    while [ "$attempt" -le 4 ]; do
+        curl -fsSL --connect-timeout 20 --max-time 180 -o "$TMP/llama.jar" "$JAR_URL" || true
+        size=$(stat -c %s "$TMP/llama.jar" 2>/dev/null || echo 0)
+        if [ "$size" = "$JAR_SIZE" ] && unzip -tq "$TMP/llama.jar" >/dev/null 2>&1; then
+            break
+        fi
+        echo "попытка $attempt: получилось $size байт вместо $JAR_SIZE — повтор"
+        attempt=$((attempt + 1))
+        sleep 5
+    done
+fi
 
 ACTUAL_SIZE=$(stat -c %s "$TMP/llama.jar" 2>/dev/null || wc -c < "$TMP/llama.jar")
 if [ "$ACTUAL_SIZE" != "$JAR_SIZE" ]; then
     echo "ОШИБКА: размер jar не совпал: $ACTUAL_SIZE вместо $JAR_SIZE"
+    exit 1
+fi
+if ! unzip -tq "$TMP/llama.jar" >/dev/null 2>&1; then
+    echo "ОШИБКА: llama.jar повреждён (не zip)"
     exit 1
 fi
 
