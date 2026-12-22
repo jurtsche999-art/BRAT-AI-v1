@@ -27,6 +27,8 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         const val PARTIAL_INTERVAL_MS = 100L
         const val HOTWORDS_SCORE = 1.5f
         const val HOTWORDS_CACHE = "hotwords.txt"
+        const val BPE_VOCAB_ASSET = "bpe_vocab.txt"
+        const val BPE_VOCAB_CACHE = "bpe.vocab"
 
         // Правило 1 из промта: две паузы по 0.6 с — конец фразы.
         fun endpointConfig(): EndpointConfig = EndpointConfig(
@@ -81,10 +83,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         val dir = modelDir
 
         // hotwords кодируются BPE-кусками tokens.txt: без modeling_unit="bpe" и
-        // bpe.model sherpa делает _Exit(-1) («modeling_unit should be one of bpe…»).
-        // Нет bpe.model — hotwords просто отключаем, а не роняем процесс.
-        val bpeModel = File(dir, "bpe.model")
-        val useHotwords = bpeModel.isFile
+        // словаря sherpa делает _Exit(-1). simple-sentencepiece ждёт ТЕКСТОВЫЙ
+        // vocab («кусок оценка» в строке) — protobuf bpe.model из репозитория модели
+        // он не читает и молча зовёт exit(-1). Поэтому словарь лежит в assets
+        // (bpe_vocab.txt, сгенерирован из bpe.model) и копируется в кэш.
+        val bpeVocab = bpeVocabFile()
+        val useHotwords = bpeVocab.isFile
 
         val modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
@@ -99,7 +103,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             // attention_dims и делает _Exit(-1): процесс умирает молча, без краша.
             modelType = "zipformer2",
             modelingUnit = if (useHotwords) "bpe" else "cjkchar",
-            bpeVocab = if (useHotwords) bpeModel.absolutePath else ""
+            bpeVocab = if (useHotwords) bpeVocab.absolutePath else ""
         )
 
         val config = OnlineRecognizerConfig(
@@ -156,6 +160,23 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             synchronized(this@SherpaRecognizerEngine) { loader = this }
             start()
         }
+    }
+
+    // Текстовый BPE-словарь из assets — в кэш, движок читает файл с диска.
+    private fun bpeVocabFile(): File {
+
+        val target = File(context.cacheDir, BPE_VOCAB_CACHE)
+
+        try {
+            val text = context.assets.open(BPE_VOCAB_ASSET).bufferedReader().use { it.readText() }
+            if (!target.isFile || target.readText() != text) {
+                target.writeText(text)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "bpe_vocab: ${e.message}")
+        }
+
+        return target
     }
 
     // hotwords из assets/hotwords.txt кладём в кэш: движок читает файл с диска.
