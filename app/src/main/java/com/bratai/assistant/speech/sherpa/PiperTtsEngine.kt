@@ -257,6 +257,16 @@ class PiperTtsEngine(
 
         val bytes = pcm.size * 2
 
+        // Буфер НЕ больше нескольких сотен мс: иначе write() копирует весь клип
+        // мгновенно, не ждёт воспроизведения — и stop()/release() в finally
+        // обрезают звук через ~15 мс после старта (голос «не звучал»).
+        val minBuffer = try {
+            AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        } catch (e: Exception) {
+            4096
+        }
+        val bufferBytes = maxOf(8192, if (minBuffer > 0) minBuffer else 4096)
+
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -272,7 +282,7 @@ class PiperTtsEngine(
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(bytes, 4096))
+            .setBufferSizeInBytes(bufferBytes)
             .build()
 
         player = track
@@ -281,10 +291,19 @@ class PiperTtsEngine(
             track.play()
 
             var offset = 0
-            while (offset < pcm.size && !released) {
+            while (offset < pcm.size && !released && player === track) {
                 val written = track.write(pcm, offset, minOf(2048, pcm.size - offset))
                 if (written <= 0) break
                 offset += written
+            }
+
+            // write() вернулся — данные в буфере, но ещё не проиграны. Ждём, пока
+            // голова воспроизведения дойдёт до конца (или stopNow() снаружи).
+            val totalFrames = pcm.size
+            val deadline = System.currentTimeMillis() + totalFrames * 1000L / sampleRate + 1500L
+            while (!released && player === track && System.currentTimeMillis() < deadline) {
+                if (track.playbackHeadPosition >= totalFrames) break
+                Thread.sleep(20)
             }
 
         } catch (e: Exception) {
@@ -297,6 +316,7 @@ class PiperTtsEngine(
                 android.util.Log.w("BRAT", "AudioTrack finish: ${e.message}")
             }
 
+            // Отпускает только владелец (этот поток): stopNow() лишь просит остановку.
             track.release()
             if (player === track) player = null
         }
