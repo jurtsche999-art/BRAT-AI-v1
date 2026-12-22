@@ -9,6 +9,12 @@ class LlmRouter(
     var enabled: Boolean = false
 ) {
 
+    companion object {
+        // Модель выгружается после простоя: первый после паузы вопрос ждёт загрузку
+        // не дольше этого времени, иначе честный фолбэк (поиск/правила).
+        const val LOAD_WAIT_MS = 8000L
+    }
+
     // Сколько раз модель реально вызывалась — для честной статистики (и для тестов).
     var calls: Int = 0
         private set
@@ -16,6 +22,10 @@ class LlmRouter(
     // Можно ли вообще спрашивать модель по этой команде.
     fun canAsk(command: AssistantCommand): Boolean =
         enabled && engine.isLoaded() && command is AssistantCommand.Unknown
+
+    // Можно ли звать модель, даже если она ещё не поднята (файл на месте — поднимем).
+    fun canAskAfterLoad(command: AssistantCommand): Boolean =
+        enabled && command is AssistantCommand.Unknown
 
     // Ответ модели или null, если спрашивать нельзя/нечего.
     fun answer(command: AssistantCommand, phrase: String): String? {
@@ -39,8 +49,29 @@ class LlmRouter(
         onResult: (String?) -> Unit
     ) {
 
-        if (!canAsk(command)) {
+        if (!canAskAfterLoad(command)) {
             onResult(null)
+            return
+        }
+
+        // Модель выгружается после простоя: пока она не поднята, грузим и ждём,
+        // а не отдаём сразу «не ответила» (первый после паузы вопрос терялся).
+        if (!engine.isLoaded()) {
+
+            engine.loadAsync(modelPath)
+
+            Thread({
+
+                val deadline = System.currentTimeMillis() + LOAD_WAIT_MS
+
+                while (!engine.isLoaded() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(50)
+                }
+
+                answerAsync(command, phrase, onResult)
+
+            }, "brat-llm-wait").apply { isDaemon = true }.start()
+
             return
         }
 
@@ -59,4 +90,7 @@ class LlmRouter(
 
         }, "brat-llm-ask").start()
     }
+
+    // Путь к файлу модели — чтобы поднять её после выгрузки по простою.
+    var modelPath: String = ""
 }

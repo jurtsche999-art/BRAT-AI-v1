@@ -47,6 +47,9 @@ class SpeechScreen : Activity() {
 
     private lateinit var voiceCard: LinearLayout
 
+    // Строки «скачать» для голосов, которых ещё нет (Ирина, Руслан, Денис).
+    private lateinit var pendingVoices: LinearLayout
+
     private lateinit var llmModels: LlmModelManager
 
     private lateinit var llmSubtitle: TextView
@@ -142,6 +145,15 @@ class SpeechScreen : Activity() {
         )
 
         voiceCard.addView(voicesRow)
+
+        // Отдельная строка на каждый неготовый голос: иконка скачивания + кнопка.
+        // Раньше была одна кнопка «Скачать» на выбранный голос, а «Ирина/Руслан/Денис»
+        // помечались только точкой в названии — скачивать было неочевидно.
+        pendingVoices = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        voiceCard.addView(pendingVoices)
+
         root.addView(voiceCard)
 
         root.addView(sectionLabel("Модель офлайн", topMargin = 18))
@@ -382,10 +394,7 @@ scroll.fitsSystemWindows = true
             return
         }
 
-        val titles = voices.map { voice ->
-            val installed = voiceRepository.isInstalled(voice)
-            voice.title + if (installed) "" else " ·"
-        }
+        val titles = voices.map { voice -> voice.title }
 
         val selected = voiceRepository.selectedVoice()?.id ?: VoiceRepository.DEFAULT_VOICE
         val index = voices.indexOfFirst { it.id == selected }.coerceAtLeast(0)
@@ -397,7 +406,39 @@ scroll.fitsSystemWindows = true
         val installed = voiceRepository.isInstalled(voice)
 
         voiceSubtitle.text = voice.title + " · " + voiceRepository.sizeText(voice) +
-            if (installed) " · на месте" else " · нужно скачать (маркер «·»)"
+            if (installed) " · на месте" else " · нужно скачать"
+
+        // Строки скачивания для голосов, которых нет. Пересобираем каждый раз:
+        // после загрузки строка этого голоса должна исчезнуть.
+        pendingVoices.removeAllViews()
+
+        for (item in voices) {
+
+            if (voiceRepository.isInstalled(item)) continue
+
+            val pendingRow = row()
+
+            pendingRow.addView(RowIcon(this, R.drawable.ic_download), rowIconParams())
+
+            pendingRow.addView(
+                TextView(this).apply {
+                    text = item.title + " · " + voiceRepository.sizeText(item)
+                    textSize = 14f
+                    setTextColor(Theme.TEXT)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(14f) }
+            )
+
+            pendingRow.addView(
+                AccentButton(this, "Скачать").apply {
+                    onTap = { onVoiceDownload(item) }
+                }
+            )
+
+            pendingRow.setPadding(0, dp(6f), 0, 0)
+            pendingVoices.addView(pendingRow)
+        }
     }
 
     private fun onVoiceSelected(index: Int) {
@@ -419,8 +460,10 @@ scroll.fitsSystemWindows = true
     }
 
     private fun onVoiceDownload() {
+        onVoiceDownload(voiceRepository.selectedVoice() ?: return)
+    }
 
-        val voice = voiceRepository.selectedVoice() ?: return
+    private fun onVoiceDownload(voice: VoiceRepository.PiperVoice) {
 
         if (voiceRepository.isInstalled(voice)) {
             statusView.text = "Голос «" + voice.title + "» уже на месте"
@@ -428,6 +471,7 @@ scroll.fitsSystemWindows = true
         }
 
         statusView.text = "Скачиваю голос " + voice.title + "..."
+        voiceSubtitle.text = voice.title + " · скачиваю 0%"
 
         // Сеть — только в фоне: на главном потоке HttpURLConnection падает
         // с NetworkOnMainThreadException (в логе было «скачивание ...: null»).
@@ -435,16 +479,24 @@ scroll.fitsSystemWindows = true
         voiceRepository.download(
             voice = voice,
             onProgress = { percent ->
-                runOnUiThread { statusView.text = "Голос: $percent%" }
+                runOnUiThread {
+                    val text = voice.title + " · " + (if (percent >= 0) "качаю $percent%" else "качаю ${-percent} МБ")
+                    statusView.text = text
+                    voiceSubtitle.text = text
+                }
             },
             onDone = { ok, message ->
                 runOnUiThread {
                     statusView.text = message
-                    refreshVoices()
                     if (ok) {
+                        // Скачанный голос выбираем сразу — иначе качал Ирину, а остался Дмитрий.
+                        voiceRepository.select(voice.id)
                         piperTts.switchVoice()
                         piperTts.warmUp()
+                    } else {
+                        voiceSubtitle.text = voice.title + " · " + message
                     }
+                    refreshVoices()
                 }
             }
         )

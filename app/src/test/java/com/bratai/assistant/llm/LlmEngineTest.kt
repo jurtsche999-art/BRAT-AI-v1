@@ -231,6 +231,27 @@ class LlmEngineTest {
     }
 
     @Test
+    fun answerAsyncWaitsForModelLoadAfterIdleUnload() {
+
+        // Модель выгружена по простою: вопрос должен дождаться загрузки, а не потеряться.
+        val completer = FakeCompleter(loaded = false, answer = "Макрон.")
+        val router = LlmRouter(engine(completer, timeout = 2000), enabled = true)
+        router.modelPath = "/models/q.gguf"
+
+        val done = java.util.concurrent.CountDownLatch(1)
+        var result: String? = null
+
+        router.answerAsync(AssistantCommand.Unknown("кто президент Франции"), "кто президент Франции") {
+            result = it
+            done.countDown()
+        }
+
+        assertTrue("ответ должен прийти после загрузки", done.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("Макрон.", result)
+        assertTrue("модель должна была подняться", completer.loaded)
+    }
+
+    @Test
     fun busyModelDoesNotQueueSecondCall() {
 
         // Модель «зависла»: первый вызов не уложится в таймаут.

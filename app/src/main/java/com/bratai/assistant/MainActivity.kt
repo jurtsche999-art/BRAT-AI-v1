@@ -329,6 +329,7 @@ class MainActivity : Activity() {
             onLog = { message -> android.util.Log.w("BRAT", message) }
         )
         llmRouter = LlmRouter(llmEngine, enabled = llmModels.isEnabled())
+        llmRouter.modelPath = llmModels.modelFile().absolutePath
 
         if (llmModels.isEnabled() && llmModels.isReady()) {
             llmEngine.loadAsync(llmModels.modelFile().absolutePath)
@@ -915,10 +916,59 @@ class MainActivity : Activity() {
                 return
             }
 
-            // Неизвестное: вопрос на факты → предложить поиск (с антиспамом).
+            // Неизвестное: вопрос на факты → предложить поиск (антиспам).
             val type = QuestionClassifier.analyze(phrase)
 
             val logId = understandingLog.add(phrase, "Unknown (${type.name})", "LOW")
+
+            // Локальная модель (профиль Full) стоит ВЫШЕ поиска: иначе любой
+            // «фактический» вопрос уходит в SearchOffer и до llama не доходит.
+            // Поиск — запасной путь, когда модель не ответила (Lite или таймаут).
+            if (llmRouter.enabled && llmModels.isReady()) {
+
+                status.text = "Думаю..."
+                result.text = ""
+
+                llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
+
+                    // Модель отвечает через секунды: экран к тому моменту может быть мёртв.
+                    UiCall.call(this) ui@{
+
+                        if (llmAnswer != null) {
+
+                            understandingLog.update(logId, "llm")
+
+                            status.text = "Ответ модели"
+                            result.text = llmAnswer
+
+                            speak(llmAnswer)
+
+                            showNotThis(logId)
+
+                        } else if (type == QuestionClassifier.Type.FACTUAL && SearchOffer.canOffer()) {
+
+                            // Модель промолчала — честно предлагаем поиск.
+                            val clean = SearchOffer.cleanUp(phrase)
+
+                            SearchOffer.ask(clean)
+
+                            val offer = factualOffers.random()
+
+                            status.text = "Предложил поиск"
+                            result.text = offer
+
+                            speak(offer)
+
+                            showNotThis(logId)
+
+                        } else {
+                            unknownFallback(phrase)
+                        }
+                    }
+                }
+
+                return
+            }
 
             if (type == QuestionClassifier.Type.FACTUAL && SearchOffer.canOffer()) {
 
@@ -938,38 +988,7 @@ class MainActivity : Activity() {
                 return
             }
 
-            // Четвёртая ступень: локальная модель. Правила уже промолчали —
-            // значит перехвата команд не будет. Спрашиваем в фоне: UI не должен
-            // замирать, пока натив думает (у движка свой жёсткий таймаут 3 с).
-            if (llmRouter.canAsk(dispatched.command)) {
-
-                status.text = "Думаю..."
-                result.text = ""
-
-                llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
-
-                    // Модель отвечает через секунды: экран к тому моменту может быть мёртв.
-                    UiCall.call(this) ui@{
-
-                        if (llmAnswer != null) {
-
-                            status.text = "Ответ модели"
-                            result.text = llmAnswer
-
-                            speak(llmAnswer)
-
-                            showNotThis(logId)
-
-                        } else {
-
-                            // Модель не успела или не загружена — обычный честный ответ.
-                            unknownFallback(phrase)
-                        }
-                    }
-                }
-
-                return
-            }
+            unknownFallback(phrase)
 
             // Не FACTUAL, модель молчит: честные варианты без «я услышал».
             unknownFallback(phrase)
@@ -1616,6 +1635,7 @@ class MainActivity : Activity() {
         val enabled = llmModels.isEnabled()
 
         llmRouter.enabled = enabled
+        llmRouter.modelPath = llmModels.modelFile().absolutePath
 
         if (enabled && llmModels.isReady() && !llmEngine.isLoaded()) {
             llmEngine.loadAsync(llmModels.modelFile().absolutePath)
