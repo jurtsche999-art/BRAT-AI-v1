@@ -186,9 +186,27 @@ class LlmEngineTest {
         val info = LlmModelManager.parseModelInfo(file!!.readText())
 
         assertNotNull("раздел llm не разобран", info)
-        assertEquals(752880160L, info!!.sizeBytes)
+        assertTrue("по умолчанию Q4_K_M", info!!.url.contains("q4_k_m"))
+        assertTrue("размер известен", info.sizeBytes > 1_000_000_000L)
         assertEquals(64, info.sha256.length)
         assertTrue(info.url.startsWith("https://huggingface.co/Qwen/"))
+    }
+
+    @Test
+    fun locatorRejectsNonGgufAndKeepsFileName() {
+
+        val ok = LlmLocator.parse(
+            "{\"llm\":{\"url\":\"https://example.com/models/m.gguf\",\"sizeBytes\":123}}"
+        )
+
+        assertNotNull(ok)
+        assertEquals("m.gguf", ok!!.defaultFile.name)
+        assertEquals(123L, ok.sizeBytes)
+
+        assertNull(
+            "не GGUF — не качаем",
+            LlmLocator.parse("{\"llm\":{\"url\":\"https://example.com/models/m.bin\"}}")
+        )
     }
 
     @Test

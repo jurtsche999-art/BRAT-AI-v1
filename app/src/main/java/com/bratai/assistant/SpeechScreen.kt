@@ -296,13 +296,34 @@ class SpeechScreen : Activity() {
 
         llmCard.addView(llmButtons)
 
+        val llmOther = row()
+
+        // Своя модель: любая GGUF с телефона (GGUF-файл через системный выбор).
+        llmOther.addView(
+            AccentButton(this, "Своя GGUF").apply {
+                onTap = { pickLlmFile() }
+            }
+        )
+
+        // Переключение между уже скачанными моделями в папке.
+        llmOther.addView(
+            AccentButton(this, "Выбрать из скачанных").apply {
+                onTap = { onLlmPickInstalled() }
+            },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                .apply { marginStart = dp(8f) }
+        )
+
+        llmCard.addView(llmOther)
+
         root.addView(llmCard)
 
         root.addView(
             TextView(this).apply {
                 text = "Профиль Lite — только правила и словарь (по умолчанию). " +
-                    "Full — плюс локальная модель Qwen2.5-1.5B (~752 МБ), она отвечает, " +
-                    "когда правила не поняли фразу. Модель не в приложении: качается по кнопке."
+                    "Full — плюс локальная модель Qwen2.5-1.5B Q4_K_M (~1,1 ГБ), она отвечает, " +
+                    "когда правила не поняли фразу. Можно поставить свою GGUF кнопкой «Своя GGUF» " +
+                    "и переключаться между скачанными моделями."
                 textSize = 12.5f
                 setTextColor(Theme.TEXT_SECONDARY)
                 setPadding(0, dp(8f), 0, 0)
@@ -547,18 +568,60 @@ scroll.fitsSystemWindows = true
 
         llmSubtitle.text = when {
             enabled && ready -> "Профиль Full · мозг на месте (" + llmModels.sizeText() + ")"
-            enabled && !ready -> "Профиль Full · мозг не скачан (~752 МБ)"
+            enabled && !ready -> "Профиль Full · мозг не скачан (~1,1 ГБ, Q4_K_M)"
             ready -> "Профиль Lite · мозг скачан, но выключен"
             else -> "Профиль Lite · без модели"
         }
 
         llmButton.setLabel(if (ready) "Удалить мозг" else "Скачать мозг")
+
+        if (ready) {
+            llmSubtitle.text = llmSubtitle.text.toString() + " · " + llmModels.modelFile().name
+        }
+    }
+
+    // Системный выбор файла: любая GGUF-модель с телефона.
+    private fun pickLlmFile() {
+
+        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+
+        startActivityForResult(
+            android.content.Intent.createChooser(intent, "Выбери GGUF-модель"),
+            REQUEST_PICK_LLM
+        )
+    }
+
+    // Выбор между уже скачанными моделями.
+    private fun onLlmPickInstalled() {
+
+        val files = llmModels.installedFiles()
+
+        if (files.isEmpty()) {
+            statusView.text = "Скачанных моделей нет — нажми «Скачать мозг» или «Своя GGUF»"
+            return
+        }
+
+        val names = files.map { it.name + " (" + it.length() / 1024 / 1024 + " МБ)" }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Модель «мозга»")
+            .setItems(names) { _, index ->
+                val file = files.getOrNull(index) ?: return@setItems
+                llmModels.select(file)
+                statusView.text = "Модель: " + file.name
+                refreshLlmRow()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun onLlmToggleProfile() {
 
         if (!llmModels.isReady()) {
-            statusView.text = "Сначала скачай мозг (752 МБ)"
+            statusView.text = "Сначала скачай мозг (1,1 ГБ)"
             refreshLlmRow()
             return
         }
@@ -582,7 +645,7 @@ scroll.fitsSystemWindows = true
             return
         }
 
-        statusView.text = "Скачиваю мозг (752 МБ)..."
+        statusView.text = "Скачиваю мозг (1,1 ГБ, Q4_K_M)..."
 
         // Сеть — только в фоне.
         Thread({
@@ -754,6 +817,23 @@ scroll.fitsSystemWindows = true
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == REQUEST_PICK_LLM && resultCode == RESULT_OK && data?.data != null) {
+
+            statusView.text = "Копирую модель..."
+
+            // Копирование 1 ГБ — только в фоне.
+            Thread({
+                llmModels.importFromUri(data.data!!) { ok, message ->
+                    runOnUiThread {
+                        statusView.text = message
+                        refreshLlmRow()
+                    }
+                }
+            }, "brat-llm-import").start()
+
+            return
+        }
+
         if (requestCode != REQUEST_PICK_MODEL || resultCode != RESULT_OK || data?.data == null) {
             return
         }
@@ -840,6 +920,8 @@ scroll.fitsSystemWindows = true
 
     private companion object {
         private const val REQUEST_PICK_MODEL = 7101
+
+        private const val REQUEST_PICK_LLM = 7102
         private const val MODEL_PAGE =
             "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16"
     }

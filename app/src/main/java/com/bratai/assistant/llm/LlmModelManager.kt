@@ -1,6 +1,7 @@
 package com.bratai.assistant.llm
 
 import android.content.Context
+import android.net.Uri
 import com.bratai.assistant.JsonCodec
 import java.io.File
 import java.io.FileOutputStream
@@ -8,35 +9,30 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-// Модель «мозга» (Qwen2.5-1.5B, Q2_K, ~752 МБ): в APK не лежит, качается по кнопке.
-// Файл — в filesDir/models/, SHA-256 проверяется после загрузки.
+// Модель «мозга»: в APK не лежит, качается по кнопке или ставится своей GGUF.
+// Файлы — в filesDir/models/, выбранная модель запоминается по имени файла.
 class LlmModelManager(private val context: Context) {
 
     companion object {
 
         const val ASSET_URLS = "model_urls.json"
-        const val FILE_NAME = "qwen2.5-1.5b-instruct-q2_k.gguf"
+        const val DEFAULT_FILE_NAME = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
         const val KEY_ENABLED = "llm_enabled"
+        const val KEY_MODEL_FILE = "llm_model_file"
 
         data class ModelInfo(val url: String, val sizeBytes: Long, val sha256: String)
 
         // Разбор раздела llm из assets/model_urls.json — чистая часть.
         fun parseModelInfo(json: String): ModelInfo? {
 
-            val root = JsonCodec.parseObject(json)
-            val llm = root["llm"] as? Map<*, *> ?: return null
+            val locator = LlmLocator.parse(json) ?: return null
 
-            val url = (llm["url"] as? String)?.trim().orEmpty()
-            if (url.isEmpty()) return null
-
-            val size = when (val value = llm["sizeBytes"]) {
-                is Long -> value
-                is Double -> value.toLong()
-                else -> 0L
-            }
-
-            return ModelInfo(url, size, (llm["sha256"] as? String)?.trim().orEmpty())
+            return ModelInfo(locator.url, locator.sizeBytes, locator.sha256)
         }
+
+        // Имя файла по умолчанию берём из адреса модели (URL → .../имя.gguf).
+        fun defaultFileName(json: String): String =
+            LlmLocator.parse(json)?.defaultFile?.name ?: DEFAULT_FILE_NAME
 
         fun sha256Hex(file: File): String {
 
@@ -57,7 +53,38 @@ class LlmModelManager(private val context: Context) {
         }
     }
 
-    fun modelFile(): File = File(File(context.filesDir, "models"), FILE_NAME)
+    private val settings get() = context.getSharedPreferences("brat_settings", Context.MODE_PRIVATE)
+
+    fun modelsDir(): File = File(context.filesDir, "models")
+
+    // Все .gguf в папке модели — чтобы можно было переключаться без скачивания.
+    fun installedFiles(): List<File> =
+        modelsDir().listFiles { file -> file.isFile && file.name.endsWith(".gguf", ignoreCase = true) }
+            ?.sortedBy { it.name } ?: emptyList()
+
+    // Выбранная модель (по умолчанию — та, которую предлагает приложение).
+    fun modelFile(): File {
+
+        val dir = modelsDir()
+        val saved = settings.getString(KEY_MODEL_FILE, null)?.takeIf { it.isNotBlank() }
+
+        if (saved != null) {
+            val file = File(dir, saved)
+            if (file.isFile) return file
+        }
+
+        return File(dir, defaultName())
+    }
+
+    fun defaultName(): String = try {
+        defaultFileName(context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() })
+    } catch (e: Exception) {
+        DEFAULT_FILE_NAME
+    }
+
+    fun select(file: File) {
+        settings.edit().putString(KEY_MODEL_FILE, file.name).apply()
+    }
 
     fun info(): ModelInfo? {
 
@@ -74,12 +101,8 @@ class LlmModelManager(private val context: Context) {
     fun isReady(): Boolean {
 
         val file = modelFile()
-        val expected = info()
 
-        if (!file.isFile || file.length() == 0L) return false
-        if (expected != null && expected.sizeBytes > 0 && file.length() != expected.sizeBytes) return false
-
-        return true
+        return file.isFile && file.length() > 0L
     }
 
     fun sizeText(): String = (modelFile().length() / 1024 / 1024).toString() + " МБ"
@@ -89,17 +112,13 @@ class LlmModelManager(private val context: Context) {
     }
 
     // Профиль: Lite (без LLM, по умолчанию) или Full (с LLM).
-    fun isEnabled(): Boolean =
-        context.getSharedPreferences("brat_settings", Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, false)
+    fun isEnabled(): Boolean = settings.getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(value: Boolean) {
-        context.getSharedPreferences("brat_settings", Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ENABLED, value)
-            .apply()
+        settings.edit().putBoolean(KEY_ENABLED, value).apply()
     }
 
+    // Скачивание модели по умолчанию (Q4_K_M). Своя модель ставится из файла.
     fun download(onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
 
         val expected = info()
@@ -109,7 +128,7 @@ class LlmModelManager(private val context: Context) {
             return
         }
 
-        val target = modelFile()
+        val target = File(modelsDir(), defaultName())
         val dir = target.parentFile
 
         if (dir != null && !dir.exists() && !dir.mkdirs()) {
@@ -123,7 +142,7 @@ class LlmModelManager(private val context: Context) {
 
             val connection = (URL(expected.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20000
-                readTimeout = 30000
+                readTimeout = 60000
                 instanceFollowRedirects = true
             }
 
@@ -182,6 +201,53 @@ class LlmModelManager(private val context: Context) {
             return
         }
 
+        select(target)
         onDone(true, "Мозг готов: " + sizeText())
+    }
+
+    // Своя GGUF через системный выбор файла: копируем в папку модели и выбираем.
+    fun importFromUri(uri: Uri, onDone: (Boolean, String) -> Unit) {
+
+        val dir = modelsDir()
+        if (!dir.exists() && !dir.mkdirs()) {
+            onDone(false, "Не смог создать папку модели")
+            return
+        }
+
+        // Имя файла из URI (DocumentsContract кладёт его последним сегментом).
+        val name = (uri.lastPathSegment ?: "model.gguf").substringAfterLast('/').ifBlank { "model.gguf" }
+        val safeName = if (name.endsWith(".gguf", ignoreCase = true)) name else "$name.gguf"
+
+        val target = File(dir, safeName)
+        val temp = File(dir, safeName + ".part")
+
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(temp).use { output -> input.copyTo(output, 1024 * 1024) }
+            } ?: run {
+                onDone(false, "Не смог прочитать файл")
+                return
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "импорт модели: ${e.message ?: e.javaClass.simpleName}")
+            temp.delete()
+            onDone(false, "Не смог прочитать файл: ${e.message ?: e.javaClass.simpleName}")
+            return
+        }
+
+        if (temp.length() < 1024 * 1024) {
+            temp.delete()
+            onDone(false, "Файл слишком мал — это не GGUF-модель")
+            return
+        }
+
+        if (!temp.renameTo(target)) {
+            temp.delete()
+            onDone(false, "Не смог сохранить модель")
+            return
+        }
+
+        select(target)
+        onDone(true, "Своя модель: " + target.name + " (" + sizeText() + ")")
     }
 }
