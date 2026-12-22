@@ -80,6 +80,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         val dir = modelDir
 
+        // hotwords кодируются BPE-кусками tokens.txt: без modeling_unit="bpe" и
+        // bpe.model sherpa делает _Exit(-1) («modeling_unit should be one of bpe…»).
+        // Нет bpe.model — hotwords просто отключаем, а не роняем процесс.
+        val bpeModel = File(dir, "bpe.model")
+        val useHotwords = bpeModel.isFile
+
         val modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(
                 encoder = File(dir, "encoder.onnx").absolutePath,
@@ -91,7 +97,9 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             // Модель small-ru-vosk-2025-08-16 — zipformer2 (metadata: query_head_dims,
             // value_head_dims, num_heads). С "zipformer" sherpa берёт класс v1, ищет
             // attention_dims и делает _Exit(-1): процесс умирает молча, без краша.
-            modelType = "zipformer2"
+            modelType = "zipformer2",
+            modelingUnit = if (useHotwords) "bpe" else "cjkchar",
+            bpeVocab = if (useHotwords) bpeModel.absolutePath else ""
         )
 
         val config = OnlineRecognizerConfig(
@@ -102,7 +110,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             // hotwords живут только в modified_beam_search (проверено по исходникам sherpa)
             decodingMethod = "modified_beam_search",
             maxActivePaths = 4,
-            hotwordsFile = hotwordsFile().absolutePath,
+            hotwordsFile = if (useHotwords) hotwordsFile().absolutePath else "",
             hotwordsScore = HOTWORDS_SCORE
         )
 
