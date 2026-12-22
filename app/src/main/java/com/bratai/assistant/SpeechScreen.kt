@@ -593,14 +593,17 @@ scroll.fitsSystemWindows = true
             return
         }
 
+        // Микрофон для скачивания не нужен: раньше без него кнопка молча уходила
+        // в невидимую строку статуса — «нажимаю, ничего не происходит».
+        // Разрешение просим параллельно, оно понадобится для распознавания.
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            statusView.text = "Сначала дай доступ к микрофону"
-            return
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
         }
 
         statusView.text = "Скачиваю: 0%"
+        modelSubtitle.text = "Скачиваю: 0% · модель распознавания"
 
         // Сеть — только в фоне (на главном потоке NetworkOnMainThreadException).
         // Прогресс пишем ещё и в подпись строки модели: строка статуса ниже подписи,
