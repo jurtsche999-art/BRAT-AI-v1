@@ -88,7 +88,10 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             ),
             tokens = File(dir, "tokens.txt").absolutePath,
             numThreads = 2,
-            modelType = "zipformer"
+            // Модель small-ru-vosk-2025-08-16 — zipformer2 (metadata: query_head_dims,
+            // value_head_dims, num_heads). С "zipformer" sherpa берёт класс v1, ищет
+            // attention_dims и делает _Exit(-1): процесс умирает молча, без краша.
+            modelType = "zipformer2"
         )
 
         val config = OnlineRecognizerConfig(
