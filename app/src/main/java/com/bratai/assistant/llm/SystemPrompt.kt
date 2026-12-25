@@ -27,15 +27,15 @@ object SystemPrompt {
         return true
     }
 
-    // Подчистить ответ модели: обрезать хвост шаблона и лишние пробелы.
+    // Подчистить ответ модели: срезать хвост шаблона и оборванный конец.
     // Малая модель (1–2B в Q4) не закрывает реплику и продолжает шаблон:
     // «Толстой. user какая самая длинная книга…» — режем жёстко, как решил хозяин
-    // (слово «user» в обычном ответе практически не встречается).
+    // (слово «user» в обычном русском ответе практически не встречается).
     fun clean(answer: String): String {
 
         var text = answer
 
-        // Сначала «законные» маркеры конца реплики — убираем, но точку ответа не трогаем.
+        // Сначала «законные» маркеры конца реплики — снимаем, но точку ответа не трогаем.
         text = text.replace("<|im_end|>", " ").replace("<|endoftext|>", " ")
 
         // Всё после любого служебного маркера — уже не ответ, а шаблон.
@@ -44,22 +44,28 @@ object SystemPrompt {
             if (index >= 0) text = text.substring(0, index)
         }
 
-        // Роли чат-шаблона в любом месте строки — до первого такого слова.
-        for (role in ROLE_WORDS) {
-            val index = text.indexOf(role, ignoreCase = true)
-            if (index > 0) text = text.substring(0, index)
+        // Роли чат-шаблона — только как отдельное слово, в любом месте строки.
+        val role = ROLE_REGEX.find(text.removePrefix("\n"))
+        if (role != null && role.range.first > 0) {
+            text = text.substring(0, role.range.first)
+        } else if (role != null) {
+            text = text.substring(text.indexOf('\n').let { if (it > 0) it + 1 else 0 })
         }
 
         text = text.replace(Regex("\\s+"), " ").trim()
 
-        // Обработка упёрлась в лимит токенов — обрыв на полуслове: подчищаем хвост.
-        return if (isTruncated(text)) dropBrokenTail(text) else text
+        // Упёрлись в лимит токенов — конец обрывается. Знак конца предложения уже есть
+        // (обрезка шаблона могла его срезать) — просто ставим точку, иначе режем
+        // до последнего законченного предложения.
+        if (!isTruncated(text)) return text
+
+        return if (text.contains('.')) dropBrokenTail(text) else "$text."
     }
 
     private val CUT_MARKERS = listOf("<|", "<｜", "</s>", "<s>")
 
-    // Роли чат-шаблона: «user», «assistant», «system» — в любом месте ответа.
-    private val ROLE_WORDS = listOf(" user", " assistant", " system", "\nuser", "\nassistant", "\nsystem")
+    // Роль чат-шаблона отдельным словом: «user», «assistant», «system».
+    private val ROLE_REGEX = Regex("(^|\\s)(user|assistant|system)(\\s|$)", RegexOption.IGNORE_CASE)
 
     // Признак обрыва: нет завершающей точки/вопроса/восклицания.
     fun isTruncated(text: String): Boolean =
@@ -67,8 +73,7 @@ object SystemPrompt {
             !text.endsWith("?") && !text.endsWith("…") && !text.endsWith(":") &&
             !text.endsWith(")") && !text.endsWith("\"")
 
-    // Отрезаем недописанный последний кусок: до последнего знака конца предложения,
-    // а если его нет — до последнего целого слова с точкой.
+    // Отрезаем недописанный последний кусок: до последнего знака конца предложения.
     fun dropBrokenTail(text: String): String {
 
         val end = text.indexOfLast { it == '.' || it == '!' || it == '?' }
