@@ -27,11 +27,37 @@ object SystemPrompt {
         return true
     }
 
-    // Подчистить ответ модели: убрать служебные хвосты шаблона и лишние пробелы.
-    fun clean(answer: String): String =
-        answer
+    // Подчистить ответ модели: обрезать хвост шаблона и лишние пробелы.
+    // Малая модель (1–2B в Q4) не всегда сама закрывает реплику и продолжает
+    // «<|im_start|>user …»: сначала режем по первому служебному маркеру,
+    // потом убираем то, что осталось от голых тегов.
+    fun clean(answer: String): String {
+
+        var text = answer
+
+        // Всё после первого маркера шаблона — уже не ответ.
+        for (marker in CUT_MARKERS) {
+            val index = text.indexOf(marker)
+            if (index >= 0) text = text.substring(0, index)
+        }
+
+        // Модель может начать «новую роль» без служебных тегов.
+        for (role in ROLE_MARKERS) {
+            val index = text.indexOf(role, ignoreCase = true)
+            if (index > 0) text = text.substring(0, index)
+        }
+
+        return text
             .replace("<|im_end|>", "")
             .replace("<|im_start|>", "")
+            .trim()
+            .trimEnd('.', ',', ':', ';', '—', '-')
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private val CUT_MARKERS = listOf("<|", "<｜", "</s>", "<s>")
+
+    // Роли чат-шаблона: «user», «assistant», «system» на начале строки (после переноса).
+    private val ROLE_MARKERS = listOf("\nuser", "\nassistant", "\nsystem", "\nUser", "\nAssistant")
 }

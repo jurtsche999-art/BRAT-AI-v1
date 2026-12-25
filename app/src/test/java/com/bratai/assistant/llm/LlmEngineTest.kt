@@ -174,6 +174,30 @@ class LlmEngineTest {
     }
 
     @Test
+    fun cleanCutsTemplateTailFromSmallModel() {
+
+        // Реальный артефакт Qwen2.5-1.5B Q4: модель не закрыла реплику и продолжила шаблон.
+        val leaked = "Комету Галеря прилетает раз в 20-30 лет.<|im_start|>user сколько..."
+
+        assertEquals(
+            "Комету Галеря прилетает раз в 20-30 лет",
+            SystemPrompt.clean(leaked)
+        )
+
+        // Без служебных скобок, но с новой «ролью» и переносом строки.
+        assertEquals(
+            "Ответ по теме",
+            SystemPrompt.clean("Ответ по теме\nuser что-то ещё")
+        )
+
+        // Обычный ответ не портится.
+        assertEquals(
+            "Сейчас 40 процентов.",
+            SystemPrompt.clean("Сейчас 40 процентов.")
+        )
+    }
+
+    @Test
     fun modelInfoParsesFromAssets() {
 
         val candidates = listOf(
