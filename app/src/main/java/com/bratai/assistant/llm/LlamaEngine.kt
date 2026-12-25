@@ -17,12 +17,16 @@ class LlamaEngine(
     companion object {
 
         // Если модель не успела — лучше честное «предложить поиск», чем 15 секунд тишины.
-        const val DEFAULT_TIMEOUT_MS = 3000L
+        // Модель 1–2B в Q4_K_M на 4 потоках телефона генерирует ~5–15 с на ответ.
+        // 3 с гарантировали «llama не уложилась» и фолбэк на поиск — модель как будто
+        // не подключалась. Ждём до 20 с, а вызывающий показывает «Думаю…».
+        const val DEFAULT_TIMEOUT_MS = 20000L
 
         // Держать 900 МБ в памяти без дела нельзя.
         const val DEFAULT_IDLE_MS = 60_000L
 
-        const val MAX_TOKENS = 80
+        // Короче ответ — быстрее первый токен до озвучки; всё равно 1–2 предложения.
+        const val MAX_TOKENS = 48
     }
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -64,6 +68,10 @@ class LlamaEngine(
         }
     }
 
+    // Идёт ли сейчас генерация — экран может показать «Думаю…» и не слать второй вопрос.
+    @Volatile var generating: Boolean = false
+        private set
+
     // Ответ модели. Пустая строка — не успела, не загружена или ошибка.
     fun ask(prompt: String, maxTokens: Int = MAX_TOKENS): String {
 
@@ -72,6 +80,7 @@ class LlamaEngine(
         if (busy) return ""
 
         busy = true
+        generating = true
         val startedAt = System.currentTimeMillis()
 
         val task = try {
@@ -80,10 +89,12 @@ class LlamaEngine(
                     completer.complete(prompt, maxTokens)
                 } finally {
                     busy = false
+                    generating = false
                 }
             })
         } catch (e: Exception) {
             busy = false
+            generating = false
             onLog("llama: ${e.message}")
             return ""
         }

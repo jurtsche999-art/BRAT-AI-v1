@@ -928,6 +928,9 @@ class MainActivity : Activity() {
 
                 status.text = "Думаю..."
                 result.text = ""
+                // Модель может думать до 20 с: не держим сферу «слушающей»,
+                // иначе кажется, что вопрос не принят.
+                mainScreen.setOrb(OrbState.THINKING)
 
                 llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
 

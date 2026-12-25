@@ -76,6 +76,7 @@ class LlmEngineTest {
 
         assertEquals("", answer)
         assertEquals(1, completer.completes)
+        assertTrue("по умолчанию ждём долго: 1–2B в Q4 отвечает за секунды", LlamaEngine.DEFAULT_TIMEOUT_MS >= 15000L)
     }
 
     @Test
