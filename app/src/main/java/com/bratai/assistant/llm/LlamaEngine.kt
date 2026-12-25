@@ -25,8 +25,9 @@ class LlamaEngine(
         // Держать 900 МБ в памяти без дела нельзя.
         const val DEFAULT_IDLE_MS = 60_000L
 
-        // Короче ответ — быстрее первый токен до озвучки; всё равно 1–2 предложения.
-        const val MAX_TOKENS = 48
+        // 1–2 предложения обычно укладываются в 30–50 токенов; 64 — с запасом,
+        // чтобы модель успевала сама закрыть реплику и не «уходила» в шаблон.
+        const val MAX_TOKENS = 64
     }
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
