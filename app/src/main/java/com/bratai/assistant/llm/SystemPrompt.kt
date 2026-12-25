@@ -35,7 +35,11 @@ object SystemPrompt {
 
         var text = answer
 
-        // Всё после первого маркера шаблона — уже не ответ.
+        // Сначала «законные» маркеры конца реплики — убираем, но точку ответа не трогаем.
+        text = text.replace("<|im_end|>", " ").replace("<|endoftext|>", " ")
+
+        // Теперь всё после оставшегося служебного маркера — уже не ответ
+        // (малый Q4-квант продолжает шаблон: «<|im_start|>user …»).
         for (marker in CUT_MARKERS) {
             val index = text.indexOf(marker)
             if (index >= 0) text = text.substring(0, index)
@@ -48,10 +52,6 @@ object SystemPrompt {
         }
 
         return text
-            .replace("<|im_end|>", "")
-            .replace("<|im_start|>", "")
-            .trim()
-            .trimEnd('.', ',', ':', ';', '—', '-')
             .replace(Regex("\\s+"), " ")
             .trim()
     }
