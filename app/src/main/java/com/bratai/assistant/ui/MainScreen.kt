@@ -604,19 +604,38 @@ class MainScreen(
         // центр у нижней кромки — свет «выходит из-под кнопки», а не ореол вокруг.
         private fun drawGlowUnderButton(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
 
+            // Свет «из-под кнопки»: два вложенных круга без обрезки — никакого
+            // прямоугольника (clipRect давал видимую квадратную плашку).
             val glowRadius = dp(Metrics.GLOW_RADIUS_DP).toFloat()
 
             val base = RingPalette.LISTENING_GLOW
-            val alpha = (RingPalette.LISTENING_GLOW_ALPHA * 255f).toInt()
 
-            val center = (base and 0x00FFFFFF) or (alpha shl 24)
+            // Ядро — ярче и компактнее, вокруг — мягкое рассеивание.
+            glowPaint.shader = RadialGradient(
+                cx,
+                cy + h / 2f,
+                glowRadius * 0.42f,
+                intArrayOf(
+                    (base and 0x00FFFFFF) or (0x99 shl 24),   // 60%
+                    (base and 0x00FFFFFF) or (0x55 shl 24),   // 33%
+                    base and 0x00FFFFFF
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
 
+            canvas.drawCircle(cx, cy + h / 2f, glowRadius * 0.42f, glowPaint)
+
+            // Внешний ореол — от кромки кнопки, чтобы свет читался как «снизу».
             glowPaint.shader = RadialGradient(
                 cx,
                 cy + h / 2f,
                 glowRadius,
-                intArrayOf(center, base and 0x00FFFFFF),
-                floatArrayOf(0f, 1f),
+                intArrayOf(
+                    (base and 0x00FFFFFF) or (0x3D shl 24),   // 24%
+                    base and 0x00FFFFFF
+                ),
+                floatArrayOf(0.18f, 1f),
                 Shader.TileMode.CLAMP
             )
 

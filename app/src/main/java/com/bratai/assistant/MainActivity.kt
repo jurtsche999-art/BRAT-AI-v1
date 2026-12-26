@@ -337,7 +337,20 @@ class MainActivity : Activity() {
         llmRouter.modelPath = llmModels.modelFile().absolutePath
 
         if (llmModels.isEnabled() && llmModels.isReady()) {
-            llmEngine.loadAsync(llmModels.modelFile().absolutePath)
+
+            val model = llmModels.modelFile()
+
+            // 2,8 ГБ GGUF на этом телефоне не поднимется: llama падала на загрузке,
+            // а пользователь слышал фолбэк «не знаю». Грузим только разумный размер.
+            if (model.length() > LlmModelManager.MAX_LOAD_BYTES) {
+                android.util.Log.w(
+                    "BRAT",
+                    "модель не грузим: ${model.name} ${model.length() / 1024 / 1024} МБ > " +
+                        "лимита ${LlmModelManager.MAX_LOAD_BYTES / 1024 / 1024} МБ"
+                )
+            } else {
+                llmEngine.loadAsync(model.absolutePath)
+            }
         }
 
         // Простой: держать 900 МБ в памяти без дела нельзя.
@@ -1602,7 +1615,17 @@ class MainActivity : Activity() {
         llmRouter.modelPath = llmModels.modelFile().absolutePath
 
         if (enabled && llmModels.isReady() && !llmEngine.isLoaded()) {
-            llmEngine.loadAsync(llmModels.modelFile().absolutePath)
+
+            val model = llmModels.modelFile()
+
+            if (model.length() <= LlmModelManager.MAX_LOAD_BYTES) {
+                llmEngine.loadAsync(model.absolutePath)
+            } else {
+                android.util.Log.w(
+                    "BRAT",
+                    "модель не грузим: ${model.name} ${model.length() / 1024 / 1024} МБ > лимита"
+                )
+            }
         }
 
         if (!enabled && llmEngine.isLoaded()) {
