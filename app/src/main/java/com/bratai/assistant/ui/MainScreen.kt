@@ -11,7 +11,6 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.TouchDelegate
 import android.view.View
@@ -48,8 +47,13 @@ class MainScreen(
         const val GEAR_HIT_DP = 56f
         const val SIDE_PADDING_DP = 14f
         const val LINES_TO_BAR_DP = 10f
+        const val DIVIDER_DP = 1f
+        const val DIVIDER_PADDING_DP = 10f
         const val RING_STROKE_DP = 3f
         const val SHOW_LINES = 3
+
+        // Линия-разделитель: светлый холодный серый палитры C.
+        const val DIVIDER_COLOR = 0xFFD6DEE6.toInt()
     }
 
     private val density = activity.resources.displayMetrics.density
@@ -62,6 +66,7 @@ class MainScreen(
     private val gear: ImageView
     private val barRow: LinearLayout
     private val rootPanel: FrameLayout
+    private lateinit var divider: View
 
     private var bottomInset = 0
 
@@ -85,7 +90,14 @@ class MainScreen(
         barRow = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(Metrics.SIDE_PADDING_DP), 0, dp(Metrics.SIDE_PADDING_DP), 0)
+            // Линия-разделитель ленты и строки управления — 1 dp #D6DEE6.
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(
+                dp(Metrics.SIDE_PADDING_DP),
+                dp(Metrics.DIVIDER_PADDING_DP),
+                dp(Metrics.SIDE_PADDING_DP),
+                dp(Metrics.DIVIDER_PADDING_DP)
+            )
         }
 
         notThisButton = TextView(activity).apply {
@@ -136,6 +148,19 @@ class MainScreen(
             LinearLayout.LayoutParams(dp(Metrics.GEAR_DP), dp(Metrics.GEAR_DP))
         )
 
+        divider = View(activity).apply {
+            setBackgroundColor(Metrics.DIVIDER_COLOR)
+        }
+
+        rootPanel.addView(
+            divider,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                dp(Metrics.DIVIDER_DP),
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        )
+
         rootPanel.addView(
             barRow,
             FrameLayout.LayoutParams(
@@ -181,13 +206,14 @@ class MainScreen(
         }
 
         // Окно рисуется под системными барами: градиент доходит до физического
-        // низа, иконки статус-бара — тёмные на светлых обоях.
+        // низа. Иконки обоих баров — тёмные (под светлый фон).
         window.decorView.systemUiVisibility =
             window.decorView.systemUiVisibility or
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     }
 
     private fun applyBottomMargins() {
@@ -198,6 +224,11 @@ class MainScreen(
 
         (barRow.layoutParams as FrameLayout.LayoutParams).bottomMargin =
             buttonBottom + dp(Metrics.BUTTON_DP) + dp(Metrics.BAR_TO_BUTTON_GAP_DP)
+
+        // Линия — на 10 dp выше содержимого строки управления (10 dp сверху и снизу
+        // у самих элементов бара даёт padding внутри barRow).
+        (divider.layoutParams as FrameLayout.LayoutParams).bottomMargin =
+            (barRow.layoutParams as FrameLayout.LayoutParams).bottomMargin + dp(Metrics.DIVIDER_PADDING_DP)
     }
 
     private fun expandHitAreas() {
@@ -372,6 +403,7 @@ class MainScreen(
             val fontMetrics = textPaint.fontMetrics
             val lineH = fontMetrics.descent - fontMetrics.ascent
 
+            val x = dp(Metrics.SIDE_PADDING_DP).toFloat()
             val maxWidth = w - dp(Metrics.SIDE_PADDING_DP) * 2f
 
             canvas.save()
@@ -381,50 +413,52 @@ class MainScreen(
 
             var y = bottom - slide
 
-            // Новейшая строка — снизу, у кнопки; старые — выше.
+            // Новейшая реплика — снизу, у кнопки; старые — выше.
             for (index in shown.indices.reversed()) {
 
                 val line = shown[index]
 
-                val baseline = y - fontMetrics.descent
-
-                val centerY = baseline + fontMetrics.ascent + lineH / 2f
-                val yNorm = 1f - (centerY / h)
-
-                if (!OverlayAlpha.visible(yNorm)) {
-                    y -= lineH + lineSpacing
-                    continue
-                }
-
-                val alpha = OverlayAlpha.alpha(yNorm)
-
                 val prefix = ChatPrefix.forLine(line.fromUser)
-                val composed = "$prefix: ${line.text}"
-
-                val text = TextUtils.ellipsize(
-                    composed, textPaint, maxWidth, TextUtils.TruncateAt.END
-                ).toString()
-
-                val x = dp(Metrics.SIDE_PADDING_DP).toFloat()
-
                 val prefixPart = "$prefix: "
 
-                textPaint.alpha = (alpha * 255).toInt()
-                prefixPaint.alpha = (alpha * 220).toInt()
+                // Перенос без обрезки: первая строка начинается после префикса,
+                // продолжения — с левого края. Раньше ellipsize резал длинные
+                // ответы «…» — на экране был огрызок, хотя в озвучке текст целый.
+                // Первая строка — после префикса, продолжения — на всю ширину.
+                val firstWidth = maxWidth - prefixPaint.measureText(prefixPart)
+                val continuation = ChatLineWrapper.wrap(line.text, firstWidth) { textPaint.measureText(it) }
 
-                if (text.startsWith(prefixPart)) {
-                    canvas.drawText(prefixPart, x, baseline, prefixPaint)
-                    canvas.drawText(
-                        text.substring(prefixPart.length),
-                        x + prefixPaint.measureText(prefixPart),
-                        baseline,
-                        textPaint
-                    )
-                } else {
-                    canvas.drawText(text, x, baseline, textPaint)
+                // Блок реплики рисуем снизу вверх: последняя строка — у кнопки.
+                for (rowIndex in continuation.indices.reversed()) {
+
+                    val row = continuation[rowIndex]
+
+                    val baseline = y - fontMetrics.descent
+
+                    val centerY = baseline + fontMetrics.ascent + lineH / 2f
+                    val yNorm = 1f - (centerY / h)
+
+                    y -= lineH + lineSpacing
+
+                    if (!OverlayAlpha.visible(yNorm)) continue
+
+                    val alpha = OverlayAlpha.alpha(yNorm)
+
+                    textPaint.alpha = (alpha * 255).toInt()
+                    prefixPaint.alpha = (alpha * 220).toInt()
+
+                    if (rowIndex == 0) {
+                        canvas.drawText(prefixPart, x, baseline, prefixPaint)
+                        canvas.drawText(
+                            row,
+                            x + prefixPaint.measureText(prefixPart),
+                            baseline,
+                            textPaint
+                        )
+                    } else {
+                        canvas.drawText(row, x, baseline, textPaint)
+                    }
                 }
-
-                y -= lineH + lineSpacing
             }
 
             canvas.restore()
@@ -433,6 +467,8 @@ class MainScreen(
             prefixPaint.alpha = 255
         }
 
+        // Разбиение реплики на строки по ширине: первая — после префикса,
+        // остальные — полной ширины. Ничего не обрезаем.
         private var anchorProvider: () -> Int = { 0 }
     }
 

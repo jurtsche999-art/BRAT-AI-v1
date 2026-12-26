@@ -92,3 +92,65 @@ object MainRoutes {
         }
     }
 }
+
+// Перенос строки ленты по словам без обрезки: ellipsize резал ответ «…»,
+// хотя в озвучке текст целый. measure — ширина строки (в приложении Paint).
+object ChatLineWrapper {
+
+    fun wrap(text: String, maxWidth: Float, measure: (String) -> Float): List<String> {
+
+        val rows = ArrayList<String>()
+
+        if (text.isEmpty()) {
+            rows.add("")
+            return rows
+        }
+
+        var current = ""
+        var widthLimit = maxWidth
+
+        for (word in text.split(' ')) {
+
+            if (word.isEmpty()) continue
+
+            val candidate = if (current.isEmpty()) word else "$current $word"
+
+            if (measure(candidate) <= widthLimit) {
+                current = candidate
+                continue
+            }
+
+            if (current.isNotEmpty()) {
+                rows.add(current)
+                current = ""
+                widthLimit = maxWidth
+            }
+
+            // Слово длиннее строки — режем по символам (адрес/URL без пробелов).
+            if (measure(word) > widthLimit) {
+
+                var chunk = ""
+
+                for (char in word) {
+                    val next = chunk + char
+                    if (measure(next) > widthLimit && chunk.isNotEmpty()) {
+                        rows.add(chunk)
+                        chunk = char.toString()
+                    } else {
+                        chunk = next
+                    }
+                }
+
+                current = chunk
+            } else {
+                current = word
+            }
+        }
+
+        if (current.isNotEmpty()) rows.add(current)
+
+        if (rows.isEmpty()) rows.add("")
+
+        return rows
+    }
+}
