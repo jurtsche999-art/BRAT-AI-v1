@@ -13,7 +13,6 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.bratai.assistant.speech.RecognitionMode
 import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
@@ -25,9 +24,10 @@ import com.bratai.assistant.ui.components.RowIcon
 import com.bratai.assistant.ui.components.SegmentedControl
 import com.bratai.assistant.ui.theme.Theme
 
-// Экран «Голос и распознавание»: режимы распознавания и голоса,
-// модель офлайн (скачать/удалить) и проверка офлайна.
-class SpeechScreen : Activity() {
+// Экран настроек (редизайн этап 3): сюда переехало всё, что было на главном
+// (плитки, модель, мозг) и всё из SpeechScreen. Обычный ScrollView,
+// платформенные View, без библиотек. SpeechScreen удалён.
+class SettingsScreen : Activity() {
 
     private lateinit var modelManager: SherpaModelManager
 
@@ -36,7 +36,6 @@ class SpeechScreen : Activity() {
     private lateinit var statusView: TextView
     private lateinit var modelButton: AccentButton
     private lateinit var modelSubtitle: TextView
-    private lateinit var recognitionSegment: SegmentedControl
     private lateinit var voiceSegment: SegmentedControl
 
     private lateinit var voiceRepository: VoiceRepository
@@ -56,6 +55,8 @@ class SpeechScreen : Activity() {
 
     private lateinit var llmButton: AccentButton
 
+    private lateinit var aboutText: TextView
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -66,8 +67,8 @@ class SpeechScreen : Activity() {
         // и каждая «Прослушать» поднимала ещё одну модель VITS в памяти.
         piperTts = SpeechEngines.piper(this)
 
-        window.statusBarColor = Color.rgb(10, 11, 13)
-        window.navigationBarColor = Color.rgb(10, 11, 13)
+        window.statusBarColor = Theme.BG
+        window.navigationBarColor = Theme.BG
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -76,7 +77,7 @@ class SpeechScreen : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "Голос и распознавание"
+            text = "Настройки"
             textSize = 24f
             setTextColor(Theme.TEXT)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -85,26 +86,8 @@ class SpeechScreen : Activity() {
 
         root.addView(title)
 
-        root.addView(sectionLabel("Распознавание"))
-
-        recognitionSegment = SegmentedControl(this, listOf("Авто", "Облако", "Офлайн")).apply {
-            select(currentRecognitionMode().ordinal, notify = false)
-            onSelected = { index ->
-
-                val mode = RecognitionMode.entries[index]
-
-                getSharedPreferences("brat_settings", MODE_PRIVATE)
-                    .edit()
-                    .putInt("recognition_mode", RecognitionMode.toNumber(mode))
-                    .apply()
-
-                statusView.text = "Распознавание: " + listOf("авто", "облако", "офлайн")[index]
-            }
-        }
-
-        root.addView(recognitionSegment)
-
-        root.addView(sectionLabel("Голос", topMargin = 18))
+        // 1. Голос.
+        root.addView(sectionLabel("Голос"))
 
         voiceCard = card()
         val voiceRow = row()
@@ -147,8 +130,6 @@ class SpeechScreen : Activity() {
         voiceCard.addView(voicesRow)
 
         // Отдельная строка на каждый неготовый голос: иконка скачивания + кнопка.
-        // Раньше была одна кнопка «Скачать» на выбранный голос, а «Ирина/Руслан/Денис»
-        // помечались только точкой в названии — скачивать было неочевидно.
         pendingVoices = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -156,7 +137,8 @@ class SpeechScreen : Activity() {
 
         root.addView(voiceCard)
 
-        root.addView(sectionLabel("Модель офлайн", topMargin = 18))
+        // 2. Модель распознавания.
+        root.addView(sectionLabel("Модель распознавания", topMargin = 18))
 
         val modelCard = card()
         val modelRow = row()
@@ -221,46 +203,8 @@ class SpeechScreen : Activity() {
 
         root.addView(modelCard)
 
-        // Подсказка: какая модель нужна и где взять.
-        root.addView(
-            TextView(this).apply {
-                text = "Нужна модель: zipformer-small-ru, 5 файлов, ~95 МБ.\n" +
-                    "Кнопка «Скачать» тянет их напрямую; «Установить из папки» берёт файлы с телефона."
-                textSize = 12.5f
-                setTextColor(Theme.TEXT_SECONDARY)
-                setPadding(0, dp(10f), 0, 0)
-            }
-        )
-
-        root.addView(
-            AccentButton(this, "Скопировать прямую ссылку").apply {
-                onTap = { copyModelLink() }
-            },
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(8f) }
-        )
-
-        root.addView(sectionLabel("Распознавание", topMargin = 18))
-
-        val commandsCard = card()
-        val commandsRow = row()
-
-        commandsRow.addView(RowIcon(this, R.drawable.ic_clock), rowIconParams())
-
-        commandsRow.addView(
-            TextView(this).apply {
-                text = "Распознавание: потоковое"
-                textSize = 15f
-                setTextColor(Theme.TEXT)
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                .apply { marginStart = dp(14f) }
-        )
-
-        commandsCard.addView(commandsRow)
-        root.addView(commandsCard)
-
-        root.addView(sectionLabel("Мозг (профиль Full)", topMargin = 18))
+        // 3. Мозг.
+        root.addView(sectionLabel("Мозг", topMargin = 18))
 
         val llmCard = card()
         val llmRow = row()
@@ -330,9 +274,27 @@ class SpeechScreen : Activity() {
             }
         )
 
-        root.addView(sectionLabel("Проверка", topMargin = 18))
+        // 4. Диагностика: сюда переехали плитки главного экрана.
+        root.addView(sectionLabel("Диагностика", topMargin = 18))
 
-        val checkCard = card()
+        val diagCard = card()
+
+        diagCard.addView(navRow("Журнал понимания") {
+            startActivity(Intent(this, UnderstandingLogScreen::class.java))
+        })
+
+        diagCard.addView(navRow("Проверка 30 фраз") {
+            startActivity(Intent(this, UnderstandingCheckScreen::class.java))
+        })
+
+        diagCard.addView(navRow("События") {
+            startActivity(Intent(this, NotificationsScreen::class.java))
+        })
+
+        diagCard.addView(navRow("Память") {
+            startActivity(Intent(this, MemoryScreen::class.java))
+        })
+
         val checkRow = row()
 
         checkRow.addView(RowIcon(this, R.drawable.ic_speaker), rowIconParams())
@@ -353,22 +315,23 @@ class SpeechScreen : Activity() {
             }
         )
 
-        checkRow.addView(
-            AccentButton(this, "30 фраз").apply {
-                onTap = {
+        diagCard.addView(checkRow)
 
-                    startActivity(
-                        android.content.Intent(
-                            this@SpeechScreen,
-                            UnderstandingCheckScreen::class.java
-                        )
-                    )
-                }
-            }
-        )
+        root.addView(diagCard)
 
-        checkCard.addView(checkRow)
-        root.addView(checkCard)
+        // 5. О приложении.
+        root.addView(sectionLabel("О приложении", topMargin = 18))
+
+        val aboutCard = card()
+
+        aboutText = TextView(this).apply {
+            textSize = 13.5f
+            setTextColor(Theme.TEXT_SECONDARY)
+            setLineSpacing(dp(2f).toFloat(), 1f)
+        }
+
+        aboutCard.addView(aboutText)
+        root.addView(aboutCard)
 
         statusView = TextView(this).apply {
             textSize = 13f
@@ -383,26 +346,20 @@ class SpeechScreen : Activity() {
             isFillViewport = true
         }
 
-scroll.fitsSystemWindows = true
+        scroll.fitsSystemWindows = true
 
         setContentView(scroll)
 
         refreshModelRow()
+        refreshAbout()
     }
 
     override fun onResume() {
         super.onResume()
         refreshModelRow()
-        recognitionSegment.select(currentRecognitionMode().ordinal, notify = false)
         refreshVoices()
         refreshLlmRow()
-    }
-
-    private fun currentRecognitionMode(): RecognitionMode {
-        return RecognitionMode.fromNumber(
-            getSharedPreferences("brat_settings", MODE_PRIVATE)
-                .getInt("recognition_mode", RecognitionMode.DEFAULT)
-        )
+        refreshAbout()
     }
 
     // --- Голоса Piper ---
@@ -415,19 +372,16 @@ scroll.fitsSystemWindows = true
             return
         }
 
-        val titles = voices.map { voice -> voice.title }
-
         val selected = voiceRepository.selectedVoice()?.id ?: VoiceRepository.DEFAULT_VOICE
         val index = voices.indexOfFirst { it.id == selected }.coerceAtLeast(0)
 
-        voiceSegment.setItems(titles)
+        voiceSegment.setItems(voices.map { it.title })
         voiceSegment.select(index, notify = false)
 
         val voice = voices[index]
-        val installed = voiceRepository.isInstalled(voice)
 
         voiceSubtitle.text = voice.title + " · " + voiceRepository.sizeText(voice) +
-            if (installed) " · на месте" else " · нужно скачать"
+            if (voiceRepository.isInstalled(voice)) " · на месте" else " · нужно скачать"
 
         // Строки скачивания для голосов, которых нет. Пересобираем каждый раз:
         // после загрузки строка этого голоса должна исчезнуть.
@@ -583,13 +537,13 @@ scroll.fitsSystemWindows = true
     // Системный выбор файла: любая GGUF-модель с телефона.
     private fun pickLlmFile() {
 
-        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
         }
 
         startActivityForResult(
-            android.content.Intent.createChooser(intent, "Выбери GGUF-модель"),
+            Intent.createChooser(intent, "Выбери GGUF-модель"),
             REQUEST_PICK_LLM
         )
     }
@@ -676,6 +630,8 @@ scroll.fitsSystemWindows = true
         refreshLlmRow()
     }
 
+    // --- Модель распознавания ---
+
     private fun refreshModelRow() {
 
         if (modelManager.isModelReady()) {
@@ -685,6 +641,28 @@ scroll.fitsSystemWindows = true
             modelSubtitle.text = "~95 МБ · не скачана"
             modelButton.setLabel("Скачать")
         }
+    }
+
+    private fun refreshAbout() {
+
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        } catch (e: Exception) {
+            "?"
+        }
+
+        val stt = if (modelManager.isModelReady()) {
+            "модель распознавания на месте (" + modelManager.sizeText() + ")"
+        } else {
+            "модель распознавания не скачана"
+        }
+
+        val voice = voiceRepository.selectedVoice()?.title ?: "Дмитрий"
+
+        aboutText.text = "Версия: $version (БРАТ AI)\n" +
+            "Распознавание: $stt\n" +
+            "Голос: $voice\n" +
+            "Всё хранится и работает на телефоне. Наружу — ничего."
     }
 
     private fun onModelButton() {
@@ -701,6 +679,7 @@ scroll.fitsSystemWindows = true
                     modelManager.deleteModel()
                     statusView.text = "Модель удалена"
                     refreshModelRow()
+                    refreshAbout()
                 }
                 .setNegativeButton("Отмена", null)
                 .show()
@@ -740,6 +719,7 @@ scroll.fitsSystemWindows = true
                 runOnUiThread {
                     statusView.text = message
                     refreshModelRow()
+                    refreshAbout()
                     if (!ok) {
                         // Ошибку видно прямо в строке модели, без прокрутки.
                         modelSubtitle.text = message
@@ -804,17 +784,15 @@ scroll.fitsSystemWindows = true
     // SAF: пользователь выбирает папку с 5 файлами модели.
     private fun pickModelFile() {
 
-        val intent = android.content.Intent(
-            android.content.Intent.ACTION_OPEN_DOCUMENT_TREE
-        )
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
 
         startActivityForResult(
-            android.content.Intent.createChooser(intent, "Выбери папку с файлами модели"),
+            Intent.createChooser(intent, "Выбери папку с файлами модели"),
             REQUEST_PICK_MODEL
         )
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (requestCode == REQUEST_PICK_LLM && resultCode == RESULT_OK && data?.data != null) {
@@ -844,22 +822,9 @@ scroll.fitsSystemWindows = true
             runOnUiThread {
                 statusView.text = message
                 refreshModelRow()
+                refreshAbout()
             }
         }
-    }
-
-    private fun copyModelLink() {
-
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-
-        clipboard.setPrimaryClip(
-            android.content.ClipData.newPlainText(
-                "Модель для BRAT",
-                MODEL_PAGE
-            )
-        )
-
-        statusView.text = "Ссылка скопирована — открой на компьютере"
     }
 
     override fun onDestroy() {
@@ -872,6 +837,39 @@ scroll.fitsSystemWindows = true
 
     // Общие элементы разметки.
 
+    private fun navRow(label: String, action: () -> Unit): LinearLayout {
+
+        return LinearLayout(this).apply {
+
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8f), 0, dp(8f))
+            isClickable = true
+
+            addView(RowIcon(this@SettingsScreen, R.drawable.ic_bell), rowIconParams())
+
+            addView(
+                TextView(this@SettingsScreen).apply {
+                    text = label
+                    textSize = 15f
+                    setTextColor(Theme.TEXT)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginStart = dp(14f) }
+            )
+
+            addView(
+                TextView(this@SettingsScreen).apply {
+                    text = "›"
+                    textSize = 18f
+                    setTextColor(Theme.TEXT_SECONDARY)
+                }
+            )
+
+            setOnClickListener { action() }
+        }
+    }
+
     private fun sectionLabel(text: String, topMargin: Int = 8): TextView {
 
         return TextView(this).apply {
@@ -879,7 +877,8 @@ scroll.fitsSystemWindows = true
             textSize = 13f
             setTextColor(Theme.TEXT_MUTED)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(0, dp(topMargin.toFloat()), 0, dp(8f))
+            letterSpacing = 0.08f
+            setPadding(dp(2f), dp(topMargin.toFloat()), 0, dp(6f))
         }
     }
 
@@ -887,6 +886,7 @@ scroll.fitsSystemWindows = true
 
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(10f), dp(16f), dp(10f))
 
             val background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -896,8 +896,6 @@ scroll.fitsSystemWindows = true
             }
 
             background?.let { this.background = it }
-
-            setPadding(dp(16f), dp(8f), dp(16f), dp(8f))
         }
     }
 
@@ -922,7 +920,5 @@ scroll.fitsSystemWindows = true
         private const val REQUEST_PICK_MODEL = 7101
 
         private const val REQUEST_PICK_LLM = 7102
-        private const val MODEL_PAGE =
-            "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16"
     }
 }

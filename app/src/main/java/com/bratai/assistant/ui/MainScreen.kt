@@ -1,39 +1,32 @@
 package com.bratai.assistant.ui
 
 import android.app.Activity
-import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
-import android.text.style.StyleSpan
-import android.util.AttributeSet
+import android.os.Build
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.TouchDelegate
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import com.bratai.assistant.ChatFeed
 import com.bratai.assistant.R
-import com.bratai.assistant.ui.components.AccentButton
-import com.bratai.assistant.ui.components.QuickTile
-import com.bratai.assistant.ui.components.SettingsCard
-import com.bratai.assistant.ui.components.StatusOrb
-import com.bratai.assistant.ui.components.StatusPill
-import com.bratai.assistant.ui.theme.Dimens
-import com.bratai.assistant.ui.theme.Theme
 
-// Главный экран: фон с радиальными акцентами, шапка, пилюля статуса,
-// сфера, подсказка, четыре ярлыка, карточка настроек, строка приватности.
-// Логика остаётся в MainActivity — здесь только вид и события.
+// Главный экран после редизайна (этап 3, 26.12.26):
+// прозрачный верх (рабочий стол), градиентный оверлей с растворением 33%→50%,
+// строки диалога без пузырей, строка «Не то» + шестерёнка, круглая кнопка 72 dp
+// с ободком по контуру. Всё — Canvas + ValueAnimator, без библиотек.
 class MainScreen(
     private val activity: Activity,
     private val callbacks: Callbacks
@@ -41,411 +34,542 @@ class MainScreen(
 
     interface Callbacks {
         fun onMicTap()
-        fun onMemory()
-        fun onJournal()
-        fun onEvents()
-        fun onOffline()
         fun onSettings()
-        fun onRecognitionSelected(modeOrdinal: Int)
-        fun onModelAction()
         fun onNotThis()
     }
 
-    val statusLine: TextView
-    val hintView: TextView
-    val notThisButton: AccentButton
-
-    private val pill = StatusPill(activity)
-    private val orb = StatusOrb(activity)
-
-    private val memoryTile = QuickTile(activity, R.drawable.ic_memory, "Память") {
-        callbacks.onMemory()
+    // Геометрия, dp.
+    private object Metrics {
+        const val BUTTON_DP = 72f
+        const val BUTTON_HIT_DP = 96f
+        const val BOTTOM_MARGIN_DP = 28f
+        const val BAR_TO_BUTTON_GAP_DP = 16f
+        const val GEAR_DP = 34f
+        const val GEAR_HIT_DP = 56f
+        const val SIDE_PADDING_DP = 14f
+        const val LINES_TO_BAR_DP = 10f
+        const val RING_STROKE_DP = 3f
+        const val SHOW_LINES = 3
     }
 
-    private val journalTile = QuickTile(activity, R.drawable.ic_journal, "Журнал") {
-        callbacks.onJournal()
-    }
+    private val density = activity.resources.displayMetrics.density
 
-    private val eventsTile = QuickTile(activity, R.drawable.ic_bell, "События") {
-        callbacks.onEvents()
-    }
+    private fun dp(value: Float): Int = (value * density).toInt()
 
-    private val offlineTile = QuickTile(activity, R.drawable.ic_shield, "Офлайн") {
-        callbacks.onOffline()
-    }
+    private val veil = VeilView(activity)
+    private val micButton = MicButton(activity)
+    private val notThisButton: TextView
+    private val gear: ImageView
+    private val barRow: LinearLayout
+    private val rootPanel: FrameLayout
 
-    private val settingsCard = SettingsCard(activity)
+    private var bottomInset = 0
 
     val root: View
 
     init {
 
-        val density = activity.resources.displayMetrics.density
+        configureWindow()
 
-        fun dp(value: Float): Int = (value * density).toInt()
+        rootPanel = FrameLayout(activity)
 
-        val content = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(Dimens.SIDE), dp(10f), dp(Dimens.SIDE), dp(16f))
-        }
-
-        // Шапка.
-        val header = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val logo = TextView(activity).apply {
-            text = "Б"
-            textSize = 14f
-            setTextColor(Theme.TEXT_ON_ACCENT)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-
-            val shape = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(Dimens.LOGO_RADIUS).toFloat()
-                setColor(Theme.ACCENT)
-            }
-
-            background = shape
-        }
-
-        header.addView(logo, LinearLayout.LayoutParams(dp(Dimens.LOGO_SIZE), dp(Dimens.LOGO_SIZE)))
-
-        val titleText = TextView(activity).apply {
-            text = "БРАТ AI"
-            textSize = 16f
-            setTextColor(Theme.TEXT)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(10f), 0, 0, 0)
-        }
-
-        header.addView(
-            titleText,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
-
-        header.addView(
-            View(activity),
-            LinearLayout.LayoutParams(0, 1, 1f)
-        )
-
-        val settingsButton = ImageView(activity).apply {
-            setImageResource(R.drawable.ic_settings)
-            setColorFilter(Theme.TEXT_SECONDARY)
-            scaleType = ImageView.ScaleType.CENTER
-
-            val shape = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(Dimens.ICON_BUTTON_RADIUS).toFloat()
-                setColor(Theme.white(18))
-                setStroke(dp(1f), Theme.white(30))
-            }
-
-            background = shape
-            isClickable = true
-
-            setOnClickListener { callbacks.onSettings() }
-        }
-
-        header.addView(
-            settingsButton,
-            LinearLayout.LayoutParams(dp(Dimens.SETTINGS_BUTTON), dp(Dimens.SETTINGS_BUTTON))
-        )
-
-        content.addView(header)
-
-        // Пилюля по центру.
-        val pillWrap = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(16f), 0, 0)
-        }
-
-        pillWrap.addView(pill)
-
-        content.addView(pillWrap)
-
-        // Сфера.
-        orb.setOnClickListener { callbacks.onMicTap() }
-
-        content.addView(
-            orb,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(Dimens.ORB_SIZE_DP)
-            ).apply { topMargin = dp(6f) }
-        )
-
-        // Подсказка.
-        statusLine = pill.getChildAt(1) as TextView
-
-        hintView = TextView(activity).apply {
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setTextColor(Theme.TEXT_SECONDARY)
-            setPadding(0, dp(6f), 0, 0)
-            maxLines = 4
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            text = buildIdleHint()
-        }
-
-        content.addView(
-            hintView,
-            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        )
-
-        // Кнопка «Не то» — живёт под подсказкой, видна после ответа.
-        notThisButton = AccentButton(activity, "Не то").apply {
-            visibility = View.GONE
-            onTap = { callbacks.onNotThis() }
-        }
-
-        val notThisWrap = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, dp(8f), 0, 0)
-        }
-
-        notThisWrap.addView(notThisButton)
-
-        content.addView(notThisWrap)
-
-        // Ярлыки: 4 колонки, зазор 10dp.
-        val tiles = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(Dimens.GAP), 0, 0)
-        }
-
-        listOf(memoryTile, journalTile, eventsTile, offlineTile).forEachIndexed { index, tile ->
-
-            if (index > 0) {
-                tiles.addView(View(activity), LinearLayout.LayoutParams(dp(Dimens.TILE_GAP), 1))
-            }
-
-            tiles.addView(
-                tile,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-        }
-
-        content.addView(tiles)
-
-        // Карточка настроек.
-        val cardWrap = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(Dimens.GAP), 0, 0)
-        }
-
-        cardWrap.addView(settingsCard)
-
-        content.addView(cardWrap)
-
-        // Нижняя строка.
-        val privacy = TextView(activity).apply {
-            text = "Всё хранится на телефоне. Наружу — ничего."
-            textSize = 11.5f
-            gravity = Gravity.CENTER
-            setTextColor(Theme.TEXT_MUTED)
-            setPadding(0, dp(14f), 0, 0)
-        }
-
-        content.addView(privacy)
-
-        // Провайдер сегмента.
-        settingsCard.segment.onSelected = { index ->
-            callbacks.onRecognitionSelected(index)
-        }
-
-        settingsCard.modelButton.onTap = { callbacks.onModelAction() }
-
-        // Прокрутка + фон с радиальными акцентами.
-        val scroll = ScrollView(activity).apply {
-            addView(content)
-            isFillViewport = true
-        }
-
-        val background = RadialBackgroundView(activity)
-
-        // Android 15+ рисует приложение под системными барами — отступ сами.
-        background.fitsSystemWindows = true
-
-        background.addView(
-            scroll,
+        rootPanel.addView(
+            veil,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
 
-        root = background
+        // Строка управления: «Не то» слева, шестерёнка справа.
+        barRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(Metrics.SIDE_PADDING_DP), 0, dp(Metrics.SIDE_PADDING_DP), 0)
+        }
+
+        notThisButton = TextView(activity).apply {
+            text = "Не то"
+            textSize = 12f
+            setTextColor(OverlayPalette.TEXT_SECONDARY)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isClickable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(100f).toFloat()
+                setStroke(dp(1f), 0x5958636F)
+                setColor(0x0DFFFFFF)
+            }
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            setOnClickListener { callbacks.onNotThis() }
+        }
+
+        barRow.addView(
+            notThisButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        barRow.addView(
+            View(activity),
+            LinearLayout.LayoutParams(0, 1, 1f)
+        )
+
+        gear = ImageView(activity).apply {
+            setImageResource(R.drawable.ic_settings)
+            setColorFilter(OverlayPalette.TEXT_SECONDARY)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            isClickable = true
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(11f).toFloat()
+                setColor(0x148899AA)
+                setStroke(dp(1f), 0x3358636F)
+            }
+            setOnClickListener { callbacks.onSettings() }
+        }
+
+        barRow.addView(
+            gear,
+            LinearLayout.LayoutParams(dp(Metrics.GEAR_DP), dp(Metrics.GEAR_DP))
+        )
+
+        rootPanel.addView(
+            barRow,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        )
+
+        // Кнопка микрофона с ободком.
+        micButton.onTap = { callbacks.onMicTap() }
+
+        rootPanel.addView(
+            micButton,
+            FrameLayout.LayoutParams(dp(Metrics.BUTTON_DP), dp(Metrics.BUTTON_DP), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+        )
+
+        root = rootPanel
+
+        applyBottomMargins()
+
+        // Расширяем зоны касания после первой раскладки: TouchDelegate берёт
+        // Rect в координатах родителя, сам размер кнопки не меняется.
+        rootPanel.post { expandHitAreas() }
+
+        // Инсет нав-бара: кнопка стоит 28 dp от низа + высота жестовой полосы.
+        rootPanel.setOnApplyWindowInsetsListener { _, insets ->
+            bottomInset = insets.systemWindowInsetBottom
+            applyBottomMargins()
+            insets
+        }
     }
 
-    // Обновления вида.
+    private fun configureWindow() {
 
-    fun setPill(state: PillState, listeningEnabled: Boolean) {
-        pill.render(state, listeningEnabled)
+        val window = activity.window
+
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.navigationBarDividerColor = Color.TRANSPARENT
+        }
+
+        // Окно рисуется под системными барами: градиент доходит до физического
+        // низа, иконки статус-бара — тёмные на светлых обоях.
+        window.decorView.systemUiVisibility =
+            window.decorView.systemUiVisibility or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
     }
 
-    fun setPillText(text: String) {
-        pill.setText(text)
+    private fun applyBottomMargins() {
+
+        val buttonBottom = dp(Metrics.BOTTOM_MARGIN_DP) + bottomInset
+
+        (micButton.layoutParams as FrameLayout.LayoutParams).bottomMargin = buttonBottom
+
+        (barRow.layoutParams as FrameLayout.LayoutParams).bottomMargin =
+            buttonBottom + dp(Metrics.BUTTON_DP) + dp(Metrics.BAR_TO_BUTTON_GAP_DP)
     }
+
+    private fun expandHitAreas() {
+
+        val buttonRect = Rect().also { micButton.getHitRect(it) }
+        val grow = (dp(Metrics.BUTTON_HIT_DP) - dp(Metrics.BUTTON_DP)) / 2
+        buttonRect.left -= grow
+        buttonRect.right += grow
+        buttonRect.top -= grow
+        buttonRect.bottom += grow
+        rootPanel.touchDelegate = TouchDelegate(buttonRect, micButton)
+
+        // Шестерёнке — зона 56 dp через локальный делегат её родительской строки.
+        val gearRect = Rect().also { gear.getHitRect(it) }
+        val gearGrow = (dp(Metrics.GEAR_HIT_DP) - dp(Metrics.GEAR_DP)) / 2
+        gearRect.left -= gearGrow
+        gearRect.right += gearGrow
+        gearRect.top -= gearGrow
+        gearRect.bottom += gearGrow
+
+        if (barRow.parent is View) {
+            // Локальный TouchDelegate на саму строку: родитель кнопки — barRow.
+            barRow.touchDelegate = TouchDelegate(gearRect, gear)
+        }
+    }
+
+    // --- API для MainActivity ---
 
     fun setOrb(state: OrbState) {
-        orb.setState(state)
+        micButton.setState(state)
     }
 
-    fun setHintIdle() {
-        hintView.text = buildIdleHint()
+    fun setLines(lines: List<ChatFeed.Line>) {
+        veil.setLines(lines)
     }
 
-    fun setHintLive(recognized: String) {
-        hintView.text = HintFormatter.liveText(recognized)
+    // Живой текст распознавания — новейшая строка ленты («ты: …»).
+    fun setLivePartial(text: String?) {
+        veil.setLivePartial(text)
     }
 
-    fun setCounters(facts: Int, phrases: Int, events: Int) {
-
-        memoryTile.setSubtitle(TileFormatter.facts(facts))
-        journalTile.setSubtitle(TileFormatter.phrases(phrases))
-        eventsTile.setSubtitle(TileFormatter.events(events))
-    }
-
-    fun setOfflineTile(modelReady: Boolean) {
-        offlineTile.setSubtitle(TileFormatter.offline(modelReady))
-    }
-
-    fun setRecognitionSegment(modeOrdinal: Int) {
-        settingsCard.segment.select(modeOrdinal, notify = false)
-    }
-
-    fun setModelRow(subtitle: String, buttonLabel: String) {
-        settingsCard.modelSubtitle.text = subtitle
-        settingsCard.modelButton.setLabel(buttonLabel)
-    }
-
-    fun setNetworkLabel(text: String) {
-        settingsCard.setNetworkLabel(text)
+    fun setNotThisVisible(visible: Boolean) {
+        notThisButton.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
     fun onResumeAnimations() {
-        orb.resumeAnimations()
+        micButton.resumeAnimations()
     }
 
     fun onPauseAnimations() {
-        orb.pauseAnimations()
+        micButton.pauseAnimations()
     }
 
-    private fun buildIdleHint(): CharSequence {
+    // --- Оверлей: градиент + строки диалога ---
 
-        val builder = SpannableStringBuilder()
+    private inner class VeilView(context: android.content.Context) : View(context) {
 
-        builder.append(HintFormatter.IDLE_FIRST)
+        private val lines = ArrayList<ChatFeed.Line>()
+        private var livePartial: String? = null
 
-        val start = builder.length
+        // Появление новой строки: сдвиг снизу вверх, 200 мс.
+        private var slide = 0f
+        private var slideAnimator: android.animation.ValueAnimator? = null
 
-        builder.append(HintFormatter.IDLE_BOLD)
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        builder.setSpan(
-            ForegroundColorSpan(Theme.TEXT),
-            start,
-            builder.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-
-        builder.setSpan(
-            StyleSpan(Typeface.BOLD),
-            start,
-            builder.length,
-            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-        )
-
-        builder.append("\n")
-        builder.append(HintFormatter.IDLE_SECOND)
-
-        return builder
-    }
-
-    // Фон: два радиальных акцента, рисуются один раз в Bitmap.
-    private class RadialBackgroundView(context: Context) : FrameLayout(context) {
-
-        private var cached: Bitmap? = null
-
-        // hwui: размеры, для которых кэш уже готов. TextureView может вызвать
-        // onDraw раньше onSizeChanged — тогда bitmap пересоздаём под нужный размер
-        // (устаревший битмап не рисуем), а при первом attach onSizeChanged не повторяем.
-        private var cachedWidth = 0
-
-        private var cachedHeight = 0
-
-        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-
-        override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
-            super.onSizeChanged(width, height, oldWidth, oldHeight)
-            if (width > 0 && height > 0 && (width != cachedWidth || height != cachedHeight)) {
-                rebuild(width, height)
-            }
+        private val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = OverlayPalette.TEXT
+            textSize = 13.5f * resources.displayMetrics.scaledDensity
+            // Мягкий подслой под глифом: текст читается на светлой панели обоев.
+            setShadowLayer(1f, 0f, 1f, 0x33000000)
         }
 
-        private fun rebuild(width: Int, height: Int) {
-
-            cached?.recycle()
-
-            val bitmap = Bitmap.createBitmap(
-                width.coerceAtLeast(1),
-                height.coerceAtLeast(1),
-                Bitmap.Config.ARGB_8888
-            )
-
-            val canvas = Canvas(bitmap)
-
-            canvas.drawColor(Theme.BG)
-
-            val warmRadius = width * 0.9f
-
-            val warm = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    width * 0.5f, -height * 0.1f, warmRadius,
-                    intArrayOf(0x29C8A06A, 0x00C8A06A),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-
-            canvas.drawCircle(width * 0.5f, -height * 0.1f, warmRadius, warm)
-
-            val coolRadius = width * 0.75f
-
-            val cool = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = RadialGradient(
-                    width * 0.8f, height * 1.1f, coolRadius,
-                    intArrayOf(0x1A5A8CC8, 0x005A8CC8),
-                    floatArrayOf(0f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-
-            canvas.drawCircle(width * 0.8f, height * 1.1f, coolRadius, cool)
-
-            cached = bitmap
-            cachedWidth = width
-            cachedHeight = height
+        private val prefixPaint = Paint(textPaint).apply {
+            color = OverlayPalette.TEXT_SECONDARY
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 12f * resources.displayMetrics.scaledDensity
         }
+
+        private val lineSpacing = dp(4f)
 
         init {
-            // Фон рисуется вручную — включаем onDraw.
             setWillNotDraw(false)
+        }
+
+        fun setLines(value: List<ChatFeed.Line>) {
+
+            val grew = value.size > lines.size
+
+            lines.clear()
+            lines.addAll(value)
+
+            if (grew) startSlide()
+
+            invalidate()
+        }
+
+        fun setLivePartial(value: String?) {
+            livePartial = value?.trim()?.takeIf { it.isNotEmpty() }
+            invalidate()
+        }
+
+        private fun startSlide() {
+
+            slideAnimator?.cancel()
+
+            val lineH = textPaint.fontMetrics.descent - textPaint.fontMetrics.ascent
+
+            slide = lineH
+
+            slideAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 200
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { animator ->
+                    slide = lineH * (1f - animator.animatedValue as Float)
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            slideAnimator?.cancel()
+            slideAnimator = null
+            super.onDetachedFromWindow()
         }
 
         override fun onDraw(canvas: Canvas) {
 
-            // hwui: рисуем только bitmap под текущий размер холста, иначе — ровный фон.
-            val bitmap = cached
+            val w = width.toFloat()
+            val h = height.toFloat()
 
-            if (bitmap != null && canvas.width == cachedWidth && canvas.height == cachedHeight) {
-                canvas.drawBitmap(bitmap, 0f, 0f, paint)
-            } else {
-                canvas.drawColor(Theme.BG)
+            if (w <= 0f || h <= 0f) return
+
+            // Градиент: альфа 0 на 50% высоты → 1 на 33% от низа, ниже — плотно.
+            val fadeTop = h * OverlayAlpha.FADE_END
+            val solidTop = h * (1f - OverlayAlpha.FADE_START)
+
+            bgPaint.shader = LinearGradient(
+                0f, fadeTop, 0f, solidTop,
+                intArrayOf(
+                    (OverlayPalette.BG and 0x00FFFFFF),
+                    OverlayPalette.BG
+                ),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            // Выше 50% не рисуем вообще — там рабочий стол.
+            canvas.drawRect(0f, fadeTop, w, h, bgPaint)
+
+            drawLines(canvas, w, h)
+        }
+
+        private fun drawLines(canvas: Canvas, w: Float, h: Float) {
+
+            // Якорь строк — верх строки управления (внутренний класс видит barRow).
+            val anchorTop = if (barRow.height > 0) barRow.top else 0
+
+            if (anchorTop <= 0) return
+
+            val bottom = anchorTop - dp(Metrics.LINES_TO_BAR_DP).toFloat()
+
+            // Собираем показанные строки: 3 последние + живой частичный текст.
+            val shown = ArrayList<ChatFeed.Line>(lines.size + 1)
+            shown.addAll(lines.takeLast(Metrics.SHOW_LINES))
+
+            livePartial?.let { shown.add(ChatFeed.Line(fromUser = true, text = it)) }
+
+            if (shown.isEmpty()) return
+
+            val fontMetrics = textPaint.fontMetrics
+            val lineH = fontMetrics.descent - fontMetrics.ascent
+
+            val maxWidth = w - dp(Metrics.SIDE_PADDING_DP) * 2f
+
+            canvas.save()
+
+            // Строки не заходят на строку управления; выше — решает альфа строки.
+            canvas.clipRect(0f, 0f, w, bottom)
+
+            var y = bottom - slide
+
+            // Новейшая строка — снизу, у кнопки; старые — выше.
+            for (index in shown.indices.reversed()) {
+
+                val line = shown[index]
+
+                val baseline = y - fontMetrics.descent
+
+                val centerY = baseline + fontMetrics.ascent + lineH / 2f
+                val yNorm = 1f - (centerY / h)
+
+                if (!OverlayAlpha.visible(yNorm)) {
+                    y -= lineH + lineSpacing
+                    continue
+                }
+
+                val alpha = OverlayAlpha.alpha(yNorm)
+
+                val prefix = ChatPrefix.forLine(line.fromUser)
+                val composed = "$prefix: ${line.text}"
+
+                val text = TextUtils.ellipsize(
+                    composed, textPaint, maxWidth, TextUtils.TruncateAt.END
+                ).toString()
+
+                val x = dp(Metrics.SIDE_PADDING_DP).toFloat()
+
+                val prefixPart = "$prefix: "
+
+                textPaint.alpha = (alpha * 255).toInt()
+                prefixPaint.alpha = (alpha * 220).toInt()
+
+                if (text.startsWith(prefixPart)) {
+                    canvas.drawText(prefixPart, x, baseline, prefixPaint)
+                    canvas.drawText(
+                        text.substring(prefixPart.length),
+                        x + prefixPaint.measureText(prefixPart),
+                        baseline,
+                        textPaint
+                    )
+                } else {
+                    canvas.drawText(text, x, baseline, textPaint)
+                }
+
+                y -= lineH + lineSpacing
+            }
+
+            canvas.restore()
+
+            textPaint.alpha = 255
+            prefixPaint.alpha = 255
+        }
+
+        private var anchorProvider: () -> Int = { 0 }
+    }
+
+    // --- Кнопка: круг + ободок по контуру ---
+
+    private inner class MicButton(context: android.content.Context) : View(context) {
+
+        var onTap: (() -> Unit)? = null
+
+        private var state = OrbState.IDLE
+
+        private var pulse = 0f
+
+        private var pulseAnimator: android.animation.ValueAnimator? = null
+
+        private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+        }
+
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        private val icon: android.graphics.drawable.Drawable?
+
+        init {
+            setWillNotDraw(false)
+            isClickable = true
+
+            @Suppress("DEPRECATION")
+            icon = resources.getDrawable(R.drawable.ic_mic, null)?.mutate()
+
+            icon?.setColorFilter(
+                RingPalette.LISTENING,
+                android.graphics.PorterDuff.Mode.SRC_IN
+            )
+
+            setOnClickListener { onTap?.invoke() }
+        }
+
+        fun setState(value: OrbState) {
+
+            state = value
+
+            if (value == OrbState.LISTENING) startPulse() else stopPulse()
+
+            invalidate()
+        }
+
+        private fun startPulse() {
+
+            if (pulseAnimator != null) return
+
+            // Период 1.1 с: 550 мс туда, 550 мс обратно.
+            pulseAnimator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 550
+                repeatMode = android.animation.ValueAnimator.REVERSE
+                repeatCount = android.animation.ValueAnimator.INFINITE
+                interpolator = AccelerateDecelerateInterpolator()
+                addUpdateListener { animator ->
+                    pulse = animator.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
+
+        private fun stopPulse() {
+            pulseAnimator?.cancel()
+            pulseAnimator = null
+            pulse = 0f
+        }
+
+        fun resumeAnimations() {
+            if (state == OrbState.LISTENING) startPulse()
+        }
+
+        fun pauseAnimations() {
+            stopPulse()
+        }
+
+        override fun onDetachedFromWindow() {
+            // hwui: аниматор не переживает detach — гасим, иначе invalidate
+            // в уничтоженное окно (та же дисциплина, что была у сферы).
+            stopPulse()
+            super.onDetachedFromWindow()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+
+            val w = width.toFloat()
+            val h = height.toFloat()
+
+            if (w <= 0f || h <= 0f) return
+
+            val cx = w / 2f
+            val cy = h / 2f
+
+            val ringRadius = w / 2f - dp(2.5f)
+
+            // Ободок по самому краю кнопки: толщина 3 dp, цвет по состоянию,
+            // в «слушаю» — мягкая пульсация альфы и радиуса.
+            val pulsing = state == OrbState.LISTENING
+            val pulseAlpha = if (pulsing) 0.55f + 0.45f * pulse else 1f
+            val pulseGrow = if (pulsing) 1f + 0.04f * pulse else 1f
+
+            ringPaint.strokeWidth = dp(Metrics.RING_STROKE_DP).toFloat()
+            ringPaint.color = RingPalette.color(state)
+            ringPaint.alpha = (pulseAlpha * 255).toInt()
+
+            canvas.drawCircle(cx, cy, ringRadius * pulseGrow, ringPaint)
+
+            // Матовый металлик: блик сверху, без свечения.
+            val circleRadius = ringRadius - dp(Metrics.RING_STROKE_DP) - dp(2f)
+
+            circlePaint.shader = RadialGradient(
+                cx - circleRadius * 0.4f,
+                cy - circleRadius * 0.55f,
+                circleRadius * 1.7f,
+                intArrayOf(0xFFFFFFFF.toInt(), 0xFFEDF1F5.toInt(), 0xFFC7D1DA.toInt()),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            circlePaint.alpha = 255
+
+            canvas.drawCircle(cx, cy, circleRadius, circlePaint)
+
+            // Иконка микрофона по центру.
+            icon?.let { drawable ->
+
+                val iconSize = dp(26f)
+                val left = (cx - iconSize / 2f).toInt()
+                val top = (cy - iconSize / 2f).toInt()
+
+                drawable.setBounds(left, top, left + iconSize, top + iconSize)
+                drawable.draw(canvas)
             }
         }
     }

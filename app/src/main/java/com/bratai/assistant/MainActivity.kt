@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.view.View
 import android.widget.TextView
-import android.widget.Button
 import android.widget.EditText
 import java.util.Locale
 import com.bratai.assistant.action.Action
@@ -51,9 +50,7 @@ import com.bratai.assistant.phrases.PhraseBank
 import com.bratai.assistant.ui.MainScreen
 import com.bratai.assistant.ui.UiCall
 import com.bratai.assistant.ui.OrbState
-import com.bratai.assistant.ui.PillState
-import com.bratai.assistant.ui.NetworkLabel
-import com.bratai.assistant.ui.theme.Theme
+import com.bratai.assistant.ChatFeed
 import com.bratai.assistant.wake.WakeWordDetector
 import com.bratai.assistant.memory.QaEntryParser
 import com.bratai.assistant.memory.QaMemory
@@ -87,11 +84,13 @@ class MainActivity : Activity() {
 
     private lateinit var mainScreen: MainScreen
 
-    // Прямые ссылки на вид главного экрана — чтобы старая логика
-    // продолжала писать статус и текст.
+    // Лента диалога на главном экране (редизайн: строки вместо подсказки).
+    private lateinit var chatFeed: ChatFeed
+
+    // Статусы старой логики больше не показываются на главном: пишутся в
+    // откреплённые TextView, а реплики диалога идут в chatFeed.
     private lateinit var status: TextView
     private lateinit var result: TextView
-    private lateinit var notThisButton: TextView
 
     private var lastPhrase = ""
     private var previousPhrase = ""
@@ -288,7 +287,6 @@ class MainActivity : Activity() {
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
-    private lateinit var wakeButton: Button
 
     private companion object {
 
@@ -413,52 +411,13 @@ class MainActivity : Activity() {
                     }
                 }
 
-                override fun onMemory() {
-                    startActivity(
-                        Intent(this@MainActivity, MemoryScreen::class.java)
-                    )
-                }
-
-                override fun onJournal() {
-                    startActivity(
-                        Intent(this@MainActivity, UnderstandingLogScreen::class.java)
-                    )
-                }
-
-                override fun onEvents() {
-                    startActivity(
-                        Intent(this@MainActivity, NotificationsScreen::class.java)
-                    )
-                }
-
-                override fun onOffline() {
-                    startActivity(
-                        Intent(this@MainActivity, SpeechScreen::class.java)
-                    )
-                }
-
                 override fun onSettings() {
                     startActivity(
-                        Intent(this@MainActivity, SpeechScreen::class.java)
+                        Intent(this@MainActivity, SettingsScreen::class.java)
                     )
                 }
 
 
-
-                override fun onModelAction() {
-                    showModelDialog()
-                }
-
-                override fun onRecognitionSelected(modeOrdinal: Int) {
-
-                    // Резерв под PROMPT_V1_02: движок ещё не подключён, режим только сохраняем.
-                    getSharedPreferences("brat_settings", MODE_PRIVATE)
-                        .edit()
-                        .putInt("recognition_mode", modeOrdinal)
-                        .apply()
-
-                    mainScreen.setNetworkLabel(networkLabel())
-                }
 
                 override fun onNotThis() {
                     currentLogId?.let { logId -> showCorrectionDialog(logId) }
@@ -466,12 +425,15 @@ class MainActivity : Activity() {
             }
         )
 
-        status = mainScreen.statusLine
-        result = mainScreen.hintView
-        notThisButton = mainScreen.notThisButton
+        chatFeed = ChatFeed(ChatFeed.PrefsStore(this))
 
-        window.statusBarColor = Theme.BG
-        window.navigationBarColor = Theme.BG
+        // Откреплённые TextView: статусы старой логики («Команда распознана»
+        // и т.п.) не занимают экран, но существующий код не падает.
+        status = TextView(this)
+        result = TextView(this)
+
+        mainScreen.setLines(chatFeed.lines())
+        mainScreen.setNotThisVisible(false)
 
         setContentView(mainScreen.root)
 
@@ -552,7 +514,11 @@ class MainActivity : Activity() {
         val spoken = if (stripped != null && stripped.isNotBlank()) stripped else phrase
 
         conversationMemory.addUserMessage(spoken)
-        result.text = "Ты сказал: $spoken"
+
+        // Лента: реплика пользователя снизу, живой частичный текст гасим.
+        chatFeed.add(true, spoken)
+        mainScreen.setLines(chatFeed.lines())
+        mainScreen.setLivePartial(null)
         status.text = "Команда распознана"
 
         previousPhrase = lastPhrase
@@ -570,15 +536,15 @@ class MainActivity : Activity() {
         listeningActive = false
 
         // Движок один — Sherpa; ошибка означает, что фраза не распознана.
-        status.text = "Не расслышал. Попробуй ещё раз."
-        mainScreen.setPill(PillState.READY, false)
+        chatFeed.add(false, "Не расслышал. Попробуй ещё раз.")
+        mainScreen.setLines(chatFeed.lines())
         mainScreen.setOrb(OrbState.IDLE)
 
     }
 
     private fun handlePhrase(phrase: String) {
 
-        notThisButton.visibility = View.GONE
+        mainScreen.setNotThisVisible(false)
 
 
         // Эхо: только что сами произнесли эту фразу — игнорируем
@@ -1043,13 +1009,13 @@ class MainActivity : Activity() {
         }
 
         currentLogId = logId
-        notThisButton.visibility = View.VISIBLE
+        mainScreen.setNotThisVisible(true)
     }
 
     // Кнопка «Не то» привязывается к последней записи журнала.
     private fun showNotThis(logId: Long) {
         currentLogId = logId
-        notThisButton.visibility = View.VISIBLE
+        mainScreen.setNotThisVisible(true)
     }
 
     // Проверка доступа к уведомлениям: сервис должен быть включён системно.
@@ -1353,8 +1319,8 @@ class MainActivity : Activity() {
 
         // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
         if (!sherpaModels.isModelReady()) {
-            status.text = "Нужна модель распознавания — экран «Голос»"
-            mainScreen.setPill(PillState.READY, false)
+            chatFeed.add(false, "Нужна модель распознавания — экран настроек, шестерёнка справа")
+            mainScreen.setLines(chatFeed.lines())
             mainScreen.setOrb(OrbState.IDLE)
             return
         }
@@ -1366,8 +1332,8 @@ class MainActivity : Activity() {
             if (engineLoading) return
 
             engineLoading = true
-            status.text = "Поднимаю движок распознавания..."
-            mainScreen.setPill(PillState.READY, false)
+            chatFeed.add(false, "Поднимаю движок распознавания...")
+            mainScreen.setLines(chatFeed.lines())
 
             sherpaEngine.loadModelAsync { ready ->
                 UiCall.call(this) ui@{
@@ -1377,7 +1343,8 @@ class MainActivity : Activity() {
                     if (ready) {
                         startListening()
                     } else {
-                        status.text = "Движок распознавания не поднялся — экран «Голос»"
+                        chatFeed.add(false, "Движок распознавания не поднялся — экран настроек")
+                        mainScreen.setLines(chatFeed.lines())
                         mainScreen.setOrb(OrbState.IDLE)
                     }
                 }
@@ -1388,15 +1355,13 @@ class MainActivity : Activity() {
 
         sherpaEngine.startListening(
             onPartial = { partial ->
-                UiCall.call(this) ui@{ result.text = partial }
+                UiCall.call(this) ui@{ mainScreen.setLivePartial(partial) }
             },
             onFinal = { phrase -> UiCall.call(this) ui@{ onPhraseRecognized(phrase) } },
             onError = { message -> UiCall.call(this) ui@{ onErrorReceived(message) } }
         )
 
         listeningActive = true
-        status.text = "Слушаю тебя..."
-        mainScreen.setPill(PillState.LISTENING, false)
         mainScreen.setOrb(OrbState.LISTENING)
     }
 
@@ -1407,35 +1372,12 @@ class MainActivity : Activity() {
         listeningActive = false
         cancelPendingListen()
 
-        status.text = "Остановил"
-
-        // Пилюля и сфера — в покой: иначе после тапа «стоп» они продолжают пульсировать как «слушаю».
-        mainScreen.setPill(PillState.READY, false)
+        // Ободок и живой текст — в покой: иначе после тапа «стоп» кнопка
+        // продолжит пульсировать как «слушаю».
+        mainScreen.setLivePartial(null)
         mainScreen.setOrb(OrbState.IDLE)
     }
 
-    private fun networkLabel(): String {
-
-        return try {
-            val manager = getSystemService(android.net.ConnectivityManager::class.java)
-
-            val network = manager?.activeNetwork ?: return NetworkLabel.NONE
-
-            val capabilities = manager.getNetworkCapabilities(network)
-                ?: return NetworkLabel.BAD
-
-            NetworkLabel.label(
-                capabilities.hasCapability(
-                    android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET
-                ),
-                capabilities.hasCapability(
-                    android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED
-                )
-            )
-        } catch (e: Exception) {
-            NetworkLabel.NONE
-        }
-    }
 
     // Цикл «только на экране»: перезапуск распознавания с паузой.
 
@@ -1487,6 +1429,12 @@ class MainActivity : Activity() {
 
         if (remember) {
             conversationMemory.addAssistantMessage(text)
+
+            // Лента: ответ ассистента появляется снизу, старые уезжают в градиент.
+            UiCall.call(this) ui@{
+                chatFeed.add(false, text)
+                mainScreen.setLines(chatFeed.lines())
+            }
         }
 
         val engine: TtsEngine = if (piperTts.isReady()) piperTts else androidTts
@@ -1573,7 +1521,6 @@ class MainActivity : Activity() {
             mainScreen.setOrb(OrbState.IDLE)
 
             if (!listeningActive) {
-                mainScreen.setPill(PillState.READY, false)
             }
 
             resumeAfterSpeech()
@@ -1666,11 +1613,6 @@ class MainActivity : Activity() {
 
     // Пул runnable'ов (маркер)
 
-    // Модель офлайна качается на экране «Голос».
-    private fun showModelDialog() {
-        startActivity(Intent(this, SpeechScreen::class.java))
-    }
-
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -1697,7 +1639,6 @@ class MainActivity : Activity() {
         super.onResume()
         mainScreen.onResumeAnimations()
         syncLlmProfile()
-        refreshMainCard()
     }
 
     override fun onPause() {
@@ -1705,35 +1646,6 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
-    // Счётчики ярлыков и состояние карточки — из существующих хранилищ.
-    private fun refreshMainCard() {
-
-        val facts = longTermMemory.getAll().size
-        val phrases = understandingLog.size()
-
-        val store = NotificationStore(
-            SharedPreferencesLogStorage(this, NOTIFICATIONS_PREFS)
-        )
-
-        val since = System.currentTimeMillis() - SummarizeUnreadExecutor.WINDOW_MS
-
-        val events = store.recent(NotificationStore.LIMIT).count {
-            it.timestamp >= since &&
-                NotificationParser.isImportant(it, loadFavoriteContacts())
-        }
-
-        mainScreen.setCounters(facts, phrases, events)
-        mainScreen.setOfflineTile(sherpaModels.isModelReady())
-
-
-        mainScreen.setNetworkLabel(networkLabel())
-
-        if (sherpaModels.isModelReady()) {
-            mainScreen.setModelRow("Модель: " + sherpaModels.sizeText(), "Открыть")
-        } else {
-            mainScreen.setModelRow("STT-модель не скачана · экран «Голос»", "Открыть")
-        }
-    }
 
     override fun onDestroy() {
         // Страховка эха не нужна: иначе через 10 с она дёрнет View уничтоженной Activity.

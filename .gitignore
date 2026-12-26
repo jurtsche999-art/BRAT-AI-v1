@@ -1,19 +1,7 @@
-.gradle/
-build/
-local.properties
-/kotlinc/
-*.zip
-*.jar
-!gradle/wrapper/gradle-wrapper.jar
-.idea/
-*.iml
-*.jks
-*.keystore
-keystore.pw
-# Голос Piper (69 МБ) качается в CI скриптом tools/fetch_piper.sh, в репо не хранится
-app/src/main/assets/piper/
-# Нативные библиотеки llama (5 МБ) тянутся скриптом tools/fetch_llama.sh
-app/src/main/jniLibs/
-app/libs/llama-android.jar
-# Закреплённый jar с JNI (12 МБ) лежит в репо, чтобы CI не зависел от Maven
-!app/libs/llama-4.2.0.jar
+libs_out/
+check.sh
+main.log
+test.log
+outmain/
+outtest/
+stub/

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Базовая светлая тема приложения (прежняя тема из манифеста). -->
+    <style name="Theme.BratBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
+    <!-- Прозрачное окно главного экрана: верх показывает рабочий стол.
+         ВАЖНО: без windowIsFloating — иначе окно станет диалогом и обрежет размер. -->
+    <style name="Theme.BratTranslucent" parent="Theme.BratBase">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+
+</resources>

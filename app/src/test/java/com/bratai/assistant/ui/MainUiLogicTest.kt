@@ -1,117 +1,77 @@
 package com.bratai.assistant.ui
 
-import com.bratai.assistant.ui.theme.Theme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Логика главного экрана: тексты пилюли, подписи ярлыков, подсказка,
-// роутинг нажатий, метка сети. Отрисовка проверяется на устройстве.
+// Логика главного экрана после редизайна: альфа оверлея, цвета ободка,
+// префиксы ленты, роутинг настроек. Отрисовка проверяется на устройстве.
 class MainUiLogicTest {
 
     @Test
-    fun pillTextsForFourStates() {
+    fun overlayAlphaIsSolidBelow33Percent() {
 
-        assertEquals(
-            "Готов",
-            PillFormatter.text(PillState.READY)
-        )
-
-
-        assertEquals("Слушаю", PillFormatter.text(PillState.LISTENING, false))
-        assertEquals("Выполняю…", PillFormatter.text(PillState.WORKING, false))
-        assertEquals(
-            "Нет доступа к микрофону",
-            PillFormatter.text(PillState.MIC_DENIED, false)
-        )
+        assertEquals(1f, OverlayAlpha.alpha(0f))
+        assertEquals(1f, OverlayAlpha.alpha(0.20f))
+        assertEquals(1f, OverlayAlpha.alpha(0.33f))
+        assertEquals(1f, OverlayAlpha.alpha(0.10f))
     }
 
     @Test
-    fun readyTextDependsOnListeningToggle() {
+    fun overlayAlphaFadesFrom33To50() {
 
+        val mid = OverlayAlpha.alpha(0.415f)
 
-        assertEquals(
-            "Готов",
-            PillFormatter.text(PillState.READY)
-        )
+        assertTrue(mid > 0.3f && mid < 0.7f)
+
+        // монотонно убывает
+        assertTrue(OverlayAlpha.alpha(0.34f) > OverlayAlpha.alpha(0.42f))
+        assertTrue(OverlayAlpha.alpha(0.42f) > OverlayAlpha.alpha(0.49f))
     }
 
     @Test
-    fun dotColorsMatchStates() {
+    fun overlayAlphaIsZeroAbove50Percent() {
 
-        assertEquals(Theme.SUCCESS, PillFormatter.dotColor(PillState.READY))
-        assertEquals(Theme.ACCENT, PillFormatter.dotColor(PillState.LISTENING))
-        assertEquals(Theme.ACCENT, PillFormatter.dotColor(PillState.WORKING))
-        assertEquals(Theme.ERROR, PillFormatter.dotColor(PillState.MIC_DENIED))
+        assertEquals(0f, OverlayAlpha.alpha(0.50f))
+        assertEquals(0f, OverlayAlpha.alpha(0.70f))
+        assertEquals(0f, OverlayAlpha.alpha(1f))
     }
 
     @Test
-    fun onlyListeningPulses() {
+    fun linesAbove50PercentAreNotDrawn() {
 
-        assertFalse(PillFormatter.pulsing(PillState.READY))
-        assertTrue(PillFormatter.pulsing(PillState.LISTENING))
-        assertFalse(PillFormatter.pulsing(PillState.WORKING))
-        assertFalse(PillFormatter.pulsing(PillState.MIC_DENIED))
+        assertFalse(OverlayAlpha.visible(0.50f))
+        assertFalse(OverlayAlpha.visible(0.90f))
+        assertTrue(OverlayAlpha.visible(0.33f))
+        assertTrue(OverlayAlpha.visible(0.49f))
     }
 
     @Test
-    fun tileSubtitles() {
+    fun ringColorsMatchStates() {
 
-        assertEquals("12 фактов", TileFormatter.facts(12))
-        assertEquals("1 факт", TileFormatter.facts(1))
-        assertEquals("2 факта", TileFormatter.facts(2))
-        assertEquals("5 фактов", TileFormatter.facts(5))
-        assertEquals("21 факт", TileFormatter.facts(21))
-        assertEquals("22 факта", TileFormatter.facts(22))
-        assertEquals("11 фактов", TileFormatter.facts(11))
-
-        assertEquals("40 фраз", TileFormatter.phrases(40))
-        assertEquals("1 фраза", TileFormatter.phrases(1))
-
-        assertEquals("3 важных", TileFormatter.events(3))
-        assertEquals("1 важный", TileFormatter.events(1))
-
-        assertEquals("готов", TileFormatter.offline(true))
-        assertEquals("нет модели", TileFormatter.offline(false))
+        assertEquals(0xFFA3B0BD.toInt(), RingPalette.color(OrbState.IDLE))
+        assertEquals(0xFF2E6F8E.toInt(), RingPalette.color(OrbState.LISTENING))
+        assertEquals(0xFF4B6CA8.toInt(), RingPalette.color(OrbState.THINKING))
+        assertEquals(0xFF2C8C8C.toInt(), RingPalette.color(OrbState.SPEAKING))
+        assertEquals(0xFFB45B57.toInt(), RingPalette.color(OrbState.ERROR))
     }
 
     @Test
-    fun liveHintIsTruncatedToThreeLines() {
+    fun chatPrefixes() {
 
-        assertEquals("привет", HintFormatter.liveText("привет"))
-
-        val long = "а".repeat(200)
-
-        val cut = HintFormatter.liveText(long)
-
-        assertTrue(cut.length <= 38 * 3)
-        assertTrue(cut.endsWith("…"))
+        assertEquals("ты", ChatPrefix.forLine(true))
+        assertEquals("брат", ChatPrefix.forLine(false))
     }
 
     @Test
-    fun idleHintDetection() {
+    fun routesForSettingsAndDiagnostics() {
 
-        assertTrue(HintFormatter.isIdle(null))
-        assertTrue(HintFormatter.isIdle("  "))
-        assertFalse(HintFormatter.isIdle("брат включи музыку"))
-    }
-
-    @Test
-    fun routesForTilesAndSettings() {
-
-        assertEquals(MainRoutes.MEMORY, MainRoutes.target("memory"))
-        assertEquals(MainRoutes.JOURNAL, MainRoutes.target("journal"))
-        assertEquals(MainRoutes.EVENTS, MainRoutes.target("events"))
-        assertEquals(MainRoutes.OFFLINE, MainRoutes.target("offline"))
-        assertEquals(MainRoutes.SETTINGS, MainRoutes.target("settings"))
-    }
-
-    @Test
-    fun networkLabel() {
-
-        assertEquals(NetworkLabel.GOOD, NetworkLabel.label(true, true))
-        assertEquals(NetworkLabel.BAD, NetworkLabel.label(true, false))
-        assertEquals(NetworkLabel.NONE, NetworkLabel.label(false, false))
+        assertEquals("MemoryScreen", MainRoutes.target("memory"))
+        assertEquals("UnderstandingLogScreen", MainRoutes.target("journal"))
+        assertEquals("NotificationsScreen", MainRoutes.target("events"))
+        assertEquals("UnderstandingCheckScreen", MainRoutes.target("check"))
+        assertEquals("SettingsScreen", MainRoutes.target("settings"))
+        assertEquals("SettingsScreen", MainRoutes.target("offline"))
     }
 }
