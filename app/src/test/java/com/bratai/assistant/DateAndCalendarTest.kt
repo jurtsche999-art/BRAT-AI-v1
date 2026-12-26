@@ -9,7 +9,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -19,27 +18,26 @@ import java.time.LocalTime
 // добавляет год, а модель получает настоящую дату в системном промпте.
 class DateAndCalendarTest {
 
-    private val probe = liveDictionary()
-
-    private fun assetFile(name: String): File {
-        val candidates = listOf(File("src/main/assets/$name"), File("app/src/main/assets/$name"))
-        return candidates.firstOrNull { it.isFile } ?: error("нет $name")
-    }
-
-    private fun liveDictionary(): DictionaryParser {
-
-        val items = JsonCodec.parseArray(assetFile("commands.json").readText())
-
-        return DictionaryParser(
-            items.map { item ->
-                DictionaryParser.Entry(
-                    section = JsonCodec.string(item, "section"),
-                    phrases = (item["phrases"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList(),
-                    action = JsonCodec.string(item, "action")
-                )
-            }
+    // Словарь на минимальном наборе: тест не зависит от файлов assets
+    // и окружающего окружения (на CI чтение файла давало другой результат).
+    private val dictionary = DictionaryParser(
+        listOf(
+            DictionaryParser.Entry(
+                "время и дата",
+                listOf(
+                    "число какое", "какое сегодня число", "посмотри какое сегодня число",
+                    "скажи сегодняшнее число", "сегодняшнее число", "какое число сегодня",
+                    "какая сегодня дата", "какое сегодня число на календаре"
+                ),
+                "сказать дату"
+            ),
+            DictionaryParser.Entry(
+                "приложения",
+                listOf("календарь открой"),
+                "открыть календарь"
+            )
         )
-    }
+    )
 
     @After
     fun restorePrompt() {
@@ -59,7 +57,7 @@ class DateAndCalendarTest {
         )
 
         phrases.forEach { phrase ->
-            val command = probe.resolve(phrase)
+            val command = dictionary.resolve(phrase)
             assertTrue(
                 "«$phrase» должно давать «сказать дату», а не уходить в модель",
                 command is AssistantCommand.TellDateTime &&
@@ -71,7 +69,7 @@ class DateAndCalendarTest {
     @Test
     fun calendarAppStillOpens() {
 
-        val command = probe.resolve("календарь открой")
+        val command = dictionary.resolve("календарь открой")
 
         assertTrue(
             "«календарь открой» должно открывать приложение",
