@@ -6,13 +6,15 @@ import com.bratai.assistant.AssistantCommand
 // если правила (словарь, фонетика, банк реплик, память) что-то поняли — модель не вызывается.
 class LlmRouter(
     private val engine: LlamaEngine,
-    var enabled: Boolean = false
+    var enabled: Boolean = false,
+    private val onLog: (String) -> Unit = {}
 ) {
 
     companion object {
         // Модель выгружается после простоя: первый после паузы вопрос ждёт загрузку
         // не дольше этого времени, иначе честный фолбэк (поиск/правила).
         const val LOAD_WAIT_MS = 8000L
+        const val MAX_LOAD_ATTEMPTS = 2
     }
 
     // Сколько раз модель реально вызывалась — для честной статистики (и для тестов).
@@ -48,6 +50,15 @@ class LlmRouter(
         phrase: String,
         onResult: (String?) -> Unit
     ) {
+        answerAsync(command, phrase, attempts = 0, onResult)
+    }
+
+    private fun answerAsync(
+        command: AssistantCommand,
+        phrase: String,
+        attempts: Int,
+        onResult: (String?) -> Unit
+    ) {
 
         if (!canAskAfterLoad(command)) {
             onResult(null)
@@ -57,6 +68,14 @@ class LlmRouter(
         // Модель выгружается после простоя: пока она не поднята, грузим и ждём,
         // а не отдаём сразу «не ответила» (первый после паузы вопрос терялся).
         if (!engine.isLoaded()) {
+
+            // Файл модели битый/нечитаемый: без капы этот цикл крутился бы
+            // вечно — пользователь ждал «Думаю…» минутами и слышал тишину.
+            if (attempts >= MAX_LOAD_ATTEMPTS) {
+                onLog("llama не поднялась после $attempts попыток — отвечаю без неё")
+                onResult(null)
+                return
+            }
 
             engine.loadAsync(modelPath)
 
@@ -68,7 +87,7 @@ class LlmRouter(
                     Thread.sleep(50)
                 }
 
-                answerAsync(command, phrase, onResult)
+                answerAsync(command, phrase, attempts + 1, onResult)
 
             }, "brat-llm-wait").apply { isDaemon = true }.start()
 

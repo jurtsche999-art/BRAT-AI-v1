@@ -59,7 +59,13 @@ class LlamaEngine(
                     lastUseAt = System.currentTimeMillis()
                     onLog("llama загружена за ${System.currentTimeMillis() - startedAt} мс")
                 } else {
-                    onLog("llama не загрузилась")
+                    // Видимый путь: иначе битая модель выглядит как «молчит» без причины.
+                    val file = java.io.File(modelPath)
+                    onLog(
+                        "llama не загрузилась: путь=$modelPath" +
+                            " (файл=${if (file.isFile) "есть" else "НЕТ"}," +
+                            " размер=${file.length() / 1024 / 1024} МБ)"
+                    )
                 }
             } catch (e: Exception) {
                 onLog("загрузка llama: ${e.message}")

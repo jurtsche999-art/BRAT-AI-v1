@@ -326,7 +326,11 @@ class MainActivity : Activity() {
             ),
             onLog = { message -> android.util.Log.w("BRAT", message) }
         )
-        llmRouter = LlmRouter(llmEngine, enabled = llmModels.isEnabled())
+        llmRouter = LlmRouter(
+            llmEngine,
+            enabled = llmModels.isEnabled(),
+            onLog = { message -> android.util.Log.w("BRAT", message) }
+        )
         llmRouter.modelPath = llmModels.modelFile().absolutePath
 
         if (llmModels.isEnabled() && llmModels.isReady()) {

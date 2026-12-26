@@ -17,6 +17,9 @@ class LlmModelManager(private val context: Context) {
 
         const val ASSET_URLS = "model_urls.json"
         const val DEFAULT_FILE_NAME = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+        // Ниже этого размера GGUF не считается моделью (50 МБ).
+        const val MIN_READY_BYTES = 50L * 1024 * 1024
         const val KEY_ENABLED = "llm_enabled"
         const val KEY_MODEL_FILE = "llm_model_file"
 
@@ -98,11 +101,22 @@ class LlmModelManager(private val context: Context) {
         return parseModelInfo(json)
     }
 
+    // Файл меньше MIN_READY_BYTES — недокачанная копия или мусор: модель
+    // «включена», но llama падает на каждом вопросе (тихая поломка).
     fun isReady(): Boolean {
 
         val file = modelFile()
 
-        return file.isFile && file.length() > 0L
+        val ready = file.isFile && file.length() >= MIN_READY_BYTES
+
+        if (file.isFile && !ready) {
+            android.util.Log.w(
+                "BRAT",
+                "модель не готова: ${file.absolutePath} (${file.length() / 1024 / 1024} МБ)"
+            )
+        }
+
+        return ready
     }
 
     fun sizeText(): String = (modelFile().length() / 1024 / 1024).toString() + " МБ"
@@ -206,7 +220,13 @@ class LlmModelManager(private val context: Context) {
     }
 
     // Своя GGUF через системный выбор файла: копируем в папку модели и выбираем.
-    fun importFromUri(uri: Uri, onDone: (Boolean, String) -> Unit) {
+    // onProgress — проценты от размера источника (копирование гигабайта идёт минутами,
+    // без процентов экран выглядит как «зависло»).
+    fun importFromUri(
+        uri: Uri,
+        onProgress: (Int) -> Unit,
+        onDone: (Boolean, String) -> Unit
+    ) {
 
         val dir = modelsDir()
         if (!dir.exists() && !dir.mkdirs()) {
@@ -221,9 +241,27 @@ class LlmModelManager(private val context: Context) {
         val target = File(dir, safeName)
         val temp = File(dir, safeName + ".part")
 
+        // Размер источника: DocumentsContract отдаёт через queryDocuments;
+        // если не смог — прогресс по «вычитанным МБ».
+        val total = querySize(uri)
+
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(temp).use { output -> input.copyTo(output, 1024 * 1024) }
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    var written = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+                        if (total > 0) {
+                            onProgress(((written * 100) / total).toInt().coerceIn(0, 100))
+                        } else {
+                            onProgress(((written / 1024 / 1024).toInt()))
+                        }
+                    }
+                }
             } ?: run {
                 onDone(false, "Не смог прочитать файл")
                 return
@@ -249,5 +287,26 @@ class LlmModelManager(private val context: Context) {
 
         select(target)
         onDone(true, "Своя модель: " + target.name + " (" + sizeText() + ")")
+    }
+
+    // Размер документа из SAF: колонкаOpenableSize; 0 — не узнали.
+    private fun querySize(uri: Uri): Long {
+
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.SIZE),
+                null, null, null
+            )?.use { cursor ->
+                val index = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
+                    cursor.getLong(index)
+                } else {
+                    0L
+                }
+            } ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
     }
 }

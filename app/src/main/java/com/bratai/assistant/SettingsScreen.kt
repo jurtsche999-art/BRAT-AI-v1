@@ -797,14 +797,27 @@ class SettingsScreen : Activity() {
 
         if (requestCode == REQUEST_PICK_LLM && resultCode == RESULT_OK && data?.data != null) {
 
-            statusView.text = "Копирую модель..."
+            statusView.text = "Копирую модель: 0%"
 
-            // Копирование 1 ГБ — только в фоне.
+            // Копирование 1 ГБ — только в фоне, с процентами: без них
+            // полчаса копирования выглядят как зависание.
             Thread({
-                llmModels.importFromUri(data.data!!) { ok, message ->
+                llmModels.importFromUri(
+                    data.data!!,
+                    onProgress = { progress ->
+                        runOnUiThread {
+                            statusView.text = if (progress <= 100) {
+                                "Копирую модель: $progress%"
+                            } else {
+                                "Копирую модель: $progress МБ"
+                            }
+                        }
+                    }
+                ) { ok, message ->
                     runOnUiThread {
                         statusView.text = message
                         refreshLlmRow()
+                        refreshAbout()
                     }
                 }
             }, "brat-llm-import").start()
