@@ -64,6 +64,10 @@ class MainScreen(
 
     private val veil = VeilView(activity)
     private val micButton = MicButton(activity)
+
+    // Свечение рисует отдельный полноэкранный слой: если рисовать внутри
+    // MicButton (72×72 dp), круг 100 dp режется по границам View — выходит квадрат.
+    private val glowView = GlowView(activity)
     private val notThisButton: TextView
     private val gear: ImageView
     private val barRow: LinearLayout
@@ -83,6 +87,14 @@ class MainScreen(
 
         rootPanel.addView(
             veil,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        rootPanel.addView(
+            glowView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -208,6 +220,7 @@ class MainScreen(
         rootPanel.post {
             expandHitAreas()
             applyBottomMargins()
+            glowView.refreshCenter()
         }
 
         // Инсет нав-бара: кнопка стоит 28 dp от низа + высота жестовой полосы.
@@ -518,6 +531,86 @@ class MainScreen(
         private var anchorProvider: () -> Int = { 0 }
     }
 
+    // --- Свечение «слушаю»: отдельный полноэкранный слой под кнопкой ---
+
+    private inner class GlowView(context: android.content.Context) : View(context) {
+
+        private var active = false
+
+        private var centerX = 0f
+        private var centerY = 0f
+
+        init {
+            setWillNotDraw(false)
+        }
+
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        fun setActive(value: Boolean) {
+
+            if (active == value) return
+
+            active = value
+            invalidate()
+        }
+
+        // Центр пятна — нижняя кромка кнопки, в координатах корневого слоя.
+        fun refreshCenter() {
+
+            if (micButton.width == 0) return
+
+            centerX = micButton.x + micButton.width / 2f
+            centerY = micButton.y + micButton.height
+
+            invalidate()
+        }
+
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            super.onSizeChanged(w, h, oldw, oldh)
+            post { refreshCenter() }
+        }
+
+        override fun onDraw(canvas: Canvas) {
+
+            if (!active || centerX <= 0f || centerY <= 0f) return
+
+            val glowRadius = dp(Metrics.GLOW_RADIUS_DP).toFloat()
+
+            val base = RingPalette.LISTENING_GLOW
+
+            // Ядро — ярче и компактнее, вокруг — мягкое рассеивание.
+            glowPaint.shader = RadialGradient(
+                centerX,
+                centerY,
+                glowRadius * 0.42f,
+                intArrayOf(
+                    (base and 0x00FFFFFF) or (0x99 shl 24),
+                    (base and 0x00FFFFFF) or (0x55 shl 24),
+                    base and 0x00FFFFFF
+                ),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            canvas.drawCircle(centerX, centerY, glowRadius * 0.42f, glowPaint)
+
+            // Внешний ореол — от кромки кнопки, чтобы свет читался как «снизу».
+            glowPaint.shader = RadialGradient(
+                centerX,
+                centerY,
+                glowRadius,
+                intArrayOf(
+                    (base and 0x00FFFFFF) or (0x3D shl 24),
+                    base and 0x00FFFFFF
+                ),
+                floatArrayOf(0.18f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            canvas.drawCircle(centerX, centerY, glowRadius, glowPaint)
+        }
+    }
+
     // --- Кнопка: круг + ободок по контуру ---
 
     private inner class MicButton(context: android.content.Context) : View(context) {
@@ -538,8 +631,6 @@ class MainScreen(
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
-
-        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -572,6 +663,9 @@ class MainScreen(
             // По заданию «слушаю» — статичное пятно, без пульсации.
             stopPulse()
 
+            // Пятно живёт на отдельном слое, не в границах кнопки.
+            glowView.setActive(value == OrbState.LISTENING)
+
             invalidate()
         }
 
@@ -602,46 +696,6 @@ class MainScreen(
 
         // Голубое пятно под кнопкой: RadialGradient #7FB8DA 0.35 → 0, радиус 100 dp,
         // центр у нижней кромки — свет «выходит из-под кнопки», а не ореол вокруг.
-        private fun drawGlowUnderButton(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
-
-            // Свет «из-под кнопки»: два вложенных круга без обрезки — никакого
-            // прямоугольника (clipRect давал видимую квадратную плашку).
-            val glowRadius = dp(Metrics.GLOW_RADIUS_DP).toFloat()
-
-            val base = RingPalette.LISTENING_GLOW
-
-            // Ядро — ярче и компактнее, вокруг — мягкое рассеивание.
-            glowPaint.shader = RadialGradient(
-                cx,
-                cy + h / 2f,
-                glowRadius * 0.42f,
-                intArrayOf(
-                    (base and 0x00FFFFFF) or (0x99 shl 24),   // 60%
-                    (base and 0x00FFFFFF) or (0x55 shl 24),   // 33%
-                    base and 0x00FFFFFF
-                ),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            canvas.drawCircle(cx, cy + h / 2f, glowRadius * 0.42f, glowPaint)
-
-            // Внешний ореол — от кромки кнопки, чтобы свет читался как «снизу».
-            glowPaint.shader = RadialGradient(
-                cx,
-                cy + h / 2f,
-                glowRadius,
-                intArrayOf(
-                    (base and 0x00FFFFFF) or (0x3D shl 24),   // 24%
-                    base and 0x00FFFFFF
-                ),
-                floatArrayOf(0.18f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            canvas.drawCircle(cx, cy + h / 2f, glowRadius, glowPaint)
-        }
-
         // Пунктирное кольцо «модель выгружена».
         private fun drawDashedRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
 
@@ -681,12 +735,6 @@ class MainScreen(
 
             val ringRadius = w / 2f - dp(2.5f)
             val circleRadius = ringRadius - dp(Metrics.RING_STROKE_DP) - dp(2f)
-
-            // 1. «Слушаю» — не кольцо, а голубое пятно ИЗ-ПОД кнопки:
-            // центр на нижней кромке, радиус ~100 dp, статично, без пульсации.
-            if (state == OrbState.LISTENING) {
-                drawGlowUnderButton(canvas, cx, cy, w, h)
-            }
 
             // 2. Кольцо: в «слушаю» его нет; в остальных — по режиму.
             if (RingPalette.ringVisible(state)) {
