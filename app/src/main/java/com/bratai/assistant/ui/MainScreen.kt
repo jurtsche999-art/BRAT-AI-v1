@@ -51,6 +51,7 @@ class MainScreen(
         const val DIVIDER_GAP_DP = 10f
         const val BAR_BOTTOM_PADDING_DP = 4f
         const val RING_STROKE_DP = 3f
+        const val GLOW_RADIUS_DP = 100f
         const val SHOW_LINES = 3
 
         // Линия-разделитель: светлый холодный серый палитры C.
@@ -68,6 +69,7 @@ class MainScreen(
     private val barRow: LinearLayout
     private val rootPanel: FrameLayout
     private lateinit var divider: View
+    private val loadingLabel: TextView
 
     private var bottomInset = 0
 
@@ -147,6 +149,24 @@ class MainScreen(
         barRow.addView(
             gear,
             LinearLayout.LayoutParams(dp(Metrics.GEAR_DP), dp(Metrics.GEAR_DP))
+        )
+
+        // Подпись «Загружаю модель…» — над кнопкой, только в MODEL_LOADING.
+        loadingLabel = TextView(activity).apply {
+            text = "Загружаю модель…"
+            textSize = 12f
+            setTextColor(OverlayPalette.TEXT_SECONDARY)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            visibility = View.GONE
+        }
+
+        rootPanel.addView(
+            loadingLabel,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
         )
 
         divider = View(activity).apply {
@@ -243,6 +263,10 @@ class MainScreen(
         }
 
         (divider.layoutParams as FrameLayout.LayoutParams).bottomMargin = dividerBottom
+
+        // Подпись — над кнопкой, в зазоре до строки управления.
+        (loadingLabel.layoutParams as FrameLayout.LayoutParams).bottomMargin =
+            buttonBottom + dp(Metrics.BUTTON_DP) + dp(8f)
     }
 
     private fun expandHitAreas() {
@@ -282,6 +306,14 @@ class MainScreen(
     // Живой текст распознавания — новейшая строка ленты («ты: …»).
     fun setLivePartial(text: String?) {
         veil.setLivePartial(text)
+    }
+
+    // Прогресс загрузки модели (0..1) и подпись над кнопкой.
+    fun setModelLoading(loading: Boolean, progress: Float = 0f) {
+
+        loadingLabel.visibility = if (loading && progress < 1f) View.VISIBLE else View.GONE
+
+        micButton.setLoadProgress(progress)
     }
 
     fun setNotThisVisible(visible: Boolean) {
@@ -496,6 +528,9 @@ class MainScreen(
 
         private var pulse = 0f
 
+        // Прогресс загрузки модели 0..1 (для режима MODEL_LOADING).
+        private var loadProgress = 0f
+
         private var pulseAnimator: android.animation.ValueAnimator? = null
 
         private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -503,6 +538,8 @@ class MainScreen(
         private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
         }
+
+        private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -523,11 +560,17 @@ class MainScreen(
             setOnClickListener { onTap?.invoke() }
         }
 
+        fun setLoadProgress(value: Float) {
+            loadProgress = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+
         fun setState(value: OrbState) {
 
             state = value
 
-            if (value == OrbState.LISTENING) startPulse() else stopPulse()
+            // По заданию «слушаю» — статичное пятно, без пульсации.
+            stopPulse()
 
             invalidate()
         }
@@ -556,6 +599,42 @@ class MainScreen(
             pulse = 0f
         }
 
+
+        // Голубое пятно под кнопкой: RadialGradient #7FB8DA 0.35 → 0, радиус 100 dp,
+        // центр у нижней кромки — свет «выходит из-под кнопки», а не ореол вокруг.
+        private fun drawGlowUnderButton(canvas: Canvas, cx: Float, cy: Float, w: Float, h: Float) {
+
+            val glowRadius = dp(Metrics.GLOW_RADIUS_DP).toFloat()
+
+            val base = RingPalette.LISTENING_GLOW
+            val alpha = (RingPalette.LISTENING_GLOW_ALPHA * 255f).toInt()
+
+            val center = (base and 0x00FFFFFF) or (alpha shl 24)
+
+            glowPaint.shader = RadialGradient(
+                cx,
+                cy + h / 2f,
+                glowRadius,
+                intArrayOf(center, base and 0x00FFFFFF),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP
+            )
+
+            canvas.drawCircle(cx, cy + h / 2f, glowRadius, glowPaint)
+        }
+
+        // Пунктирное кольцо «модель выгружена».
+        private fun drawDashedRing(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
+
+            ringPaint.pathEffect = android.graphics.DashPathEffect(
+                floatArrayOf(dp(5f).toFloat(), dp(4f).toFloat()), 0f
+            )
+
+            canvas.drawCircle(cx, cy, radius, ringPaint)
+
+            ringPaint.pathEffect = null
+        }
+
         fun resumeAnimations() {
             if (state == OrbState.LISTENING) startPulse()
         }
@@ -582,22 +661,40 @@ class MainScreen(
             val cy = h / 2f
 
             val ringRadius = w / 2f - dp(2.5f)
-
-            // Ободок по самому краю кнопки: толщина 3 dp, цвет по состоянию,
-            // в «слушаю» — мягкая пульсация альфы и радиуса.
-            val pulsing = state == OrbState.LISTENING
-            val pulseAlpha = if (pulsing) 0.55f + 0.45f * pulse else 1f
-            val pulseGrow = if (pulsing) 1f + 0.04f * pulse else 1f
-
-            ringPaint.strokeWidth = dp(Metrics.RING_STROKE_DP).toFloat()
-            ringPaint.color = RingPalette.color(state)
-            ringPaint.alpha = (pulseAlpha * 255).toInt()
-
-            canvas.drawCircle(cx, cy, ringRadius * pulseGrow, ringPaint)
-
-            // Матовый металлик: блик сверху, без свечения.
             val circleRadius = ringRadius - dp(Metrics.RING_STROKE_DP) - dp(2f)
 
+            // 1. «Слушаю» — не кольцо, а голубое пятно ИЗ-ПОД кнопки:
+            // центр на нижней кромке, радиус ~100 dp, статично, без пульсации.
+            if (state == OrbState.LISTENING) {
+                drawGlowUnderButton(canvas, cx, cy, w, h)
+            }
+
+            // 2. Кольцо: в «слушаю» его нет; в остальных — по режиму.
+            if (RingPalette.ringVisible(state)) {
+
+                ringPaint.strokeWidth = dp(Metrics.RING_STROKE_DP).toFloat()
+                ringPaint.color = RingPalette.color(state)
+                ringPaint.alpha = 255
+
+                if (RingPalette.dashed(state)) {
+                    drawDashedRing(canvas, cx, cy, ringRadius)
+                } else if (state == OrbState.MODEL_LOADING) {
+                    ringPaint.alpha = 70
+                    canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+
+                    ringPaint.alpha = 255
+                    val sweep = (360f * loadProgress).coerceIn(0f, 360f)
+                    canvas.drawArc(
+                        cx - ringRadius, cy - ringRadius,
+                        cx + ringRadius, cy + ringRadius,
+                        -90f, sweep, false, ringPaint
+                    )
+                } else {
+                    canvas.drawCircle(cx, cy, ringRadius, ringPaint)
+                }
+            }
+
+            // 3. Матовый металлик: блик сверху, без свечения.
             circlePaint.shader = RadialGradient(
                 cx - circleRadius * 0.4f,
                 cy - circleRadius * 0.55f,

@@ -13,6 +13,10 @@ interface LlamaCompleter {
     fun complete(prompt: String, maxTokens: Int): String
 
     fun unload()
+
+    // Прогресс загрузки 0..1. Фейки в тестах и нативная llama.cpp процентов не дают —
+    // значение по умолчанию «ноль», а кольцо на экране крутится по времени.
+    fun loadProgress(): Float = 0f
 }
 
 // Настоящая llama.cpp через de.kherud:llama 4.2.0 (jar с JNI под Android arm64).

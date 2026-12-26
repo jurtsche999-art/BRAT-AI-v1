@@ -292,6 +292,9 @@ class MainActivity : Activity() {
 
         const val LLM_IDLE_CHECK_MS = 30_000L
 
+        // Тик кольца загрузки модели: 120 мс достаточно для плавного заполнения.
+        const val MODEL_TICK_MS = 120L
+
         const val KEY_NOTIFICATION_EXPLAINED = "notification_explained"
         const val KEY_FAVORITE_CONTACTS = "favorite_contacts"
         const val NOTIFICATIONS_PREFS = "brat_notifications"
@@ -898,9 +901,16 @@ class MainActivity : Activity() {
 
                 status.text = "Думаю..."
                 result.text = ""
-                // Модель может думать до 20 с: не держим сферу «слушающей»,
-                // иначе кажется, что вопрос не принят.
-                mainScreen.setOrb(OrbState.THINKING)
+
+                if (!llmEngine.isLoaded() && llmEngine.isLoading) {
+                    mainScreen.setOrb(OrbState.MODEL_LOADING)
+                    mainScreen.setModelLoading(true, llmEngine.loadProgress())
+                    mainHandler.removeCallbacks(modelStateTick)
+                    mainHandler.postDelayed(modelStateTick, MODEL_TICK_MS)
+                } else {
+                    // Модель может думать до 20 с: не держим кнопку «слушающей».
+                    mainScreen.setOrb(OrbState.THINKING)
+                }
 
                 llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
 
@@ -1598,6 +1608,51 @@ class MainActivity : Activity() {
         if (!enabled && llmEngine.isLoaded()) {
             llmEngine.unload()
         }
+
+        refreshModelState()
+    }
+
+    // Кнопка показывает состояние «мозга»: грузится (кольцо) / выгружен (пунктир) / обычное.
+    private fun refreshModelState() {
+
+        if (llmEngine.isLoading) {
+
+            mainScreen.setOrb(OrbState.MODEL_LOADING)
+            mainScreen.setModelLoading(true, llmEngine.loadProgress())
+
+            mainHandler.removeCallbacks(modelStateTick)
+            mainHandler.postDelayed(modelStateTick, MODEL_TICK_MS)
+            return
+        }
+
+        mainScreen.setModelLoading(false)
+
+        if (llmModels.isEnabled() && llmModels.isReady() && !llmEngine.isLoaded()) {
+            mainScreen.setOrb(OrbState.MODEL_UNLOADED)
+        } else if (!listeningActive && !suspendedForSpeech) {
+            mainScreen.setOrb(OrbState.IDLE)
+        }
+    }
+
+    // Тик прогресса загрузки: пока грузится — обновляем кольцо и подпись.
+    private val modelStateTick = object : Runnable {
+
+        override fun run() {
+
+            if (!llmEngine.isLoading) {
+                refreshModelState()
+                return
+            }
+
+            mainScreen.setModelLoading(true, llmEngine.loadProgress())
+
+            if (llmEngine.isLoaded()) {
+                refreshModelState()
+                return
+            }
+
+            mainHandler.postDelayed(this, MODEL_TICK_MS)
+        }
     }
 
     // Проверка простоя модели: раз в полминуты, тихо.
@@ -1606,7 +1661,10 @@ class MainActivity : Activity() {
         override fun run() {
 
             try {
-                llmEngine.unloadIfIdle()
+                if (llmEngine.unloadIfIdle()) {
+                    // Модель выгружена: серое пунктирное кольцо «память свободна».
+                    UiCall.call(this@MainActivity) ui@{ refreshModelState() }
+                }
             } catch (e: Exception) {
                 android.util.Log.w("BRAT", "простой LLM: ${e.message}")
             }

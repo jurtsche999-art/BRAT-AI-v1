@@ -9,7 +9,13 @@ enum class OrbState {
     LISTENING,
     THINKING,
     SPEAKING,
-    ERROR
+    ERROR,
+
+    // Модель выгружена из памяти (простой): серое пунктирное кольцо.
+    MODEL_UNLOADED,
+
+    // Модель грузится: кольцо заполняется по кругу.
+    MODEL_LOADING
 }
 
 // Цвет ободка по состоянию — палитра C «Холодный туман».
@@ -21,6 +27,13 @@ object RingPalette {
     const val SPEAKING = 0xFF2C8C8C.toInt()
     const val ERROR = 0xFFB45B57.toInt()
 
+    // Голубая подсветка из-под кнопки в «слушаю»: #7FB8DA, альфа 0.35 в центре.
+    const val LISTENING_GLOW = 0xFF7FB8DA.toInt()
+    const val LISTENING_GLOW_ALPHA = 0.35f
+
+    // Пунктир «модель выгружена» — тот же нейтральный серый.
+    const val UNLOADED = IDLE
+
     fun color(state: OrbState): Int {
         return when (state) {
             OrbState.IDLE -> IDLE
@@ -28,8 +41,15 @@ object RingPalette {
             OrbState.THINKING -> THINKING
             OrbState.SPEAKING -> SPEAKING
             OrbState.ERROR -> ERROR
+            OrbState.MODEL_UNLOADED -> UNLOADED
+            OrbState.MODEL_LOADING -> LISTENING
         }
     }
+
+    // Кольцо вообще не рисуем в «слушаю» — там подсветка снизу, не ореол.
+    fun ringVisible(state: OrbState): Boolean = state != OrbState.LISTENING
+
+    fun dashed(state: OrbState): Boolean = state == OrbState.MODEL_UNLOADED
 }
 
 // Палитра C главного экрана: фон оверлея и текст.

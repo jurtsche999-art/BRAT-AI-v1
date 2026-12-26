@@ -43,6 +43,9 @@ class LlamaEngine(
 
     fun isLoaded(): Boolean = completer.isLoaded()
 
+    // Модель грузится прямо сейчас (для состояния MODEL_LOADING).
+    val isLoading: Boolean get() = loading
+
     // Загрузка модели: долгая (секунды), поэтому отдельным потоком.
     fun loadAsync(modelPath: String, threads: Int = 4, contextSize: Int = 2048) {
 
@@ -130,6 +133,9 @@ class LlamaEngine(
     }
 
     // Выгрузка по простою. Возвращает true, если модель действительно выгружена.
+    // 0..1 — сколько уже загружено; роутер/экран рисуют кольцо.
+    fun loadProgress(): Float = if (completer.isLoaded()) 1f else completer.loadProgress()
+
     fun unloadIfIdle(now: Long = System.currentTimeMillis()): Boolean {
 
         if (!completer.isLoaded()) return false
