@@ -234,7 +234,7 @@ class TimeExecutor(
 
                     val d = date()
 
-                    val text = "${d.dayOfMonth} ${months[d.monthValue - 1]}"
+                    val text = "${d.dayOfMonth} ${months[d.monthValue - 1]} ${d.year} года"
 
                     ExecutionResult("Сегодня $text", "Дата: $text", true)
                 }

@@ -7,11 +7,47 @@ object SystemPrompt {
     const val RULES = "Ты голосовой помощник Брат. Отвечай 1–2 короткими предложениями, " +
         "без списков, без смайлов и символов, только текст, удобный для озвучивания."
 
-    // Qwen2.5-Instruct понимает chat-шаблон; собираем его вручную — llama.cpp без сервера.
-    fun build(phrase: String): String =
-        "<|im_start|>system\n$RULES<|im_end|>\n" +
+    // Модель не знает реальной даты: Qwen2.5 отвечал «Сегодня 17 октября 2023 года» —
+    // дата из обучающих данных. Теперь настоящий день подставляется в системный промпт.
+    // Провайдер меняется в тестах; в приложении работает дефолтный.
+    var todayProvider: () -> String = { defaultToday() }
+
+    fun build(phrase: String): String {
+
+        val today = todayProvider().trim()
+
+        val context = if (today.isEmpty()) RULES else "$RULES Сегодня $today."
+
+        return "<|im_start|>system\n$context<|im_end|>\n" +
             "<|im_start|>user\n$phrase<|im_end|>\n" +
             "<|im_start|>assistant\n"
+    }
+
+    // «26 декабря 2026 года, суббота, 13:49» — для озвучки моделью без перевода.
+    fun defaultToday(): String {
+
+        return try {
+            val date = java.time.LocalDate.now()
+            val time = java.time.LocalTime.now()
+
+            val months = listOf(
+                "января", "февраля", "марта", "апреля", "мая", "июня",
+                "июля", "августа", "сентября", "октября", "ноября", "декабря"
+            )
+
+            val days = listOf(
+                "понедельник", "вторник", "среда", "четверг",
+                "пятница", "суббота", "воскресенье"
+            )
+
+            val clock = time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+
+            "${date.dayOfMonth} ${months[date.monthValue - 1]} ${date.year} года, " +
+                "${days[date.dayOfWeek.value - 1]}, $clock"
+        } catch (e: Exception) {
+            ""
+        }
+    }
 
     // Ответ пригоден для озвучки: непустой, без markdown и списков.
     fun isSpeakable(answer: String): Boolean {
