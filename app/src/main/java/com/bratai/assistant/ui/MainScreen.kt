@@ -46,9 +46,10 @@ class MainScreen(
         const val GEAR_DP = 34f
         const val GEAR_HIT_DP = 56f
         const val SIDE_PADDING_DP = 14f
-        const val LINES_TO_BAR_DP = 10f
+        const val LINES_TO_DIVIDER_DP = 8f
         const val DIVIDER_DP = 1f
-        const val DIVIDER_PADDING_DP = 10f
+        const val DIVIDER_GAP_DP = 10f
+        const val BAR_BOTTOM_PADDING_DP = 4f
         const val RING_STROKE_DP = 3f
         const val SHOW_LINES = 3
 
@@ -94,9 +95,9 @@ class MainScreen(
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(
                 dp(Metrics.SIDE_PADDING_DP),
-                dp(Metrics.DIVIDER_PADDING_DP),
+                0,
                 dp(Metrics.SIDE_PADDING_DP),
-                dp(Metrics.DIVIDER_PADDING_DP)
+                dp(Metrics.BAR_BOTTOM_PADDING_DP)
             )
         }
 
@@ -184,7 +185,10 @@ class MainScreen(
 
         // Расширяем зоны касания после первой раскладки: TouchDelegate берёт
         // Rect в координатах родителя, сам размер кнопки не меняется.
-        rootPanel.post { expandHitAreas() }
+        rootPanel.post {
+            expandHitAreas()
+            applyBottomMargins()
+        }
 
         // Инсет нав-бара: кнопка стоит 28 dp от низа + высота жестовой полосы.
         rootPanel.setOnApplyWindowInsetsListener { _, insets ->
@@ -225,10 +229,20 @@ class MainScreen(
         (barRow.layoutParams as FrameLayout.LayoutParams).bottomMargin =
             buttonBottom + dp(Metrics.BUTTON_DP) + dp(Metrics.BAR_TO_BUTTON_GAP_DP)
 
-        // Линия — на 10 dp выше содержимого строки управления (10 dp сверху и снизу
-        // у самих элементов бара даёт padding внутри barRow).
-        (divider.layoutParams as FrameLayout.LayoutParams).bottomMargin =
-            (barRow.layoutParams as FrameLayout.LayoutParams).bottomMargin + dp(Metrics.DIVIDER_PADDING_DP)
+        // Линия — НАД строкой управления (над шестерёнкой), зазор 10 dp.
+        // Позиция считается после раскладки бара: до неё barRow.top ещё нет.
+        val barTop = barRow.top.takeIf { it > 0 }
+
+        val dividerBottom = if (barTop != null && rootPanel.height > 0) {
+            rootPanel.height - barTop + dp(Metrics.DIVIDER_GAP_DP)
+        } else {
+            dp(Metrics.BOTTOM_MARGIN_DP) + bottomInset +
+                dp(Metrics.BUTTON_DP) + dp(Metrics.BAR_TO_BUTTON_GAP_DP) +
+                dp(Metrics.GEAR_DP) + dp(Metrics.BAR_BOTTOM_PADDING_DP) +
+                dp(Metrics.DIVIDER_GAP_DP)
+        }
+
+        (divider.layoutParams as FrameLayout.LayoutParams).bottomMargin = dividerBottom
     }
 
     private fun expandHitAreas() {
@@ -386,11 +400,11 @@ class MainScreen(
         private fun drawLines(canvas: Canvas, w: Float, h: Float) {
 
             // Якорь строк — верх строки управления (внутренний класс видит barRow).
-            val anchorTop = if (barRow.height > 0) barRow.top else 0
+            val anchorTop = if (divider.height > 0 && divider.top > 0) divider.top else if (barRow.height > 0) barRow.top else 0
 
             if (anchorTop <= 0) return
 
-            val bottom = anchorTop - dp(Metrics.LINES_TO_BAR_DP).toFloat()
+            val bottom = anchorTop - dp(Metrics.LINES_TO_DIVIDER_DP).toFloat()
 
             // Собираем показанные строки: 3 последние + живой частичный текст.
             val shown = ArrayList<ChatFeed.Line>(lines.size + 1)
