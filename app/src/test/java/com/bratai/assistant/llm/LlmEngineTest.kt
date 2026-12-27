@@ -396,4 +396,24 @@ class LlmEngineTest {
         assertTrue("на пустом ответе TTS не дёргаем", none.isEmpty())
     }
 
+
+    @Test
+    fun cleanStreamSentenceCutsTemplateMarkers() {
+
+        // Регрессия: служебные маркеры уезжали в TTS — слушатель слышал
+        // «эйм энд» и «эйм старт».
+        assertEquals(
+            "Привет",
+            cleanStreamSentence("<|im_end|> Привет")
+        )
+        assertEquals(
+            "как дела",
+            cleanStreamSentence("<|im_start|>user как дела")
+        )
+        assertEquals(
+            "Эверест построен в 1930 году",
+            cleanStreamSentence("  <|im_start|>assistant Эверест построен в 1930 году")
+        )
+        assertEquals("шум", cleanStreamSentence("\u0007шум"))
+    }
 }

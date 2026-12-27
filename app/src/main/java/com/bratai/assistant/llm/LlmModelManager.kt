@@ -21,9 +21,10 @@ class LlmModelManager(private val context: Context) {
         // Ниже этого размера GGUF не считается моделью (50 МБ).
         const val MIN_READY_BYTES = 50L * 1024 * 1024
 
-        // Выше — на 8 ГБ телефона модель не поднимется: llama.cpp упадёт по памяти,
-        // и телефон будет в свопе. Проще сказать честно в настройках.
-        const val MAX_LOAD_BYTES = 2L * 1024 * 1024 * 1024
+        // Выше — на телефоне модель не поднимется: llama.cpp падает по памяти.
+        // 2500 МБ пускает Qwen3-4B Q4 (2381 МБ) при 5 ГБ свободных, t-lite 7B Q3
+        // (3494 МБ) остаётся за лимитом — она всё равно отвечает дольше таймаута.
+        const val MAX_LOAD_BYTES = 2500L * 1024 * 1024
         const val KEY_ENABLED = "llm_enabled"
         const val KEY_MODEL_FILE = "llm_model_file"
 

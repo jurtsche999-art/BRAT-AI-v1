@@ -23,6 +23,33 @@ interface LlamaCompleter {
     fun loadProgress(): Float = 0f
 }
 
+// Чистка куска стрима перед озвучкой: маркеры шаблона и роли чата в TTS не идут
+// (Q3/Q4 малые модели дописывают диалог: «<|im_end|> <|im_start|>user …» — слушатель
+// слышал «эйм энд» и «эйм старт»).
+internal fun cleanStreamSentence(text: String): String {
+
+    var s = text
+
+    s = s.replace("\u0007", " ")  // BEL от квантованных моделей
+
+    // Служебные маркеры шаблона — на пробел, затем обрезка по первому «<|@PIPE@».
+    s = s.replace("<|im_end|>", " ")
+    s = s.replace("<|im_start|>", " ")
+    s = s.replace("<|endoftext|>", " ")
+    s = s.replace("<|", " ")
+    s = s.replace("<｜", " ")
+    s = s.replace("</s>", " ").replace("<s>", " ")
+
+    // Роли отдельными словами: «user», «assistant», «system».
+    val role = Regex("(^|\\s)(user|assistant|system)(\\s|$)", RegexOption.IGNORE_CASE)
+    while (true) {
+        val m = role.find(s) ?: break
+        s = s.substring(0, m.range.first) + " " + s.substring(m.range.last + 1)
+    }
+
+    return s.replace(Regex("\\s+"), " ").trim()
+}
+
 // Настоящая llama.cpp через de.kherud:llama 4.2.0 (jar с JNI под Android arm64).
 // Библиотека libjllama.so лежит в jniLibs/arm64-v8a и грузится стандартным путём Android.
 class NativeLlamaCompleter(
@@ -84,7 +111,28 @@ class NativeLlamaCompleter(
         }
     }
 
+    // Самое раннее появление шаблонного хвоста в буфере или -1.
+    // Малые кванты не закрывают реплику и начинают следующий ход диалога:
+    // «...1930 году<|im_end|> <|im_start|>user когда построена...» — после маркера
+    // продолжать бессмысленно, генерацию останавливаем.
+    private fun templateTailIndex(buffer: CharSequence): Int {
+
+        var index = buffer.indexOf("<|")
+
+        listOf("<|im_end|>", "<|im_start|>", "<|endoftext|>", "</s>", "<s>").forEach { marker ->
+            val at = buffer.indexOf(marker)
+            if (at >= 0 && (index < 0 || at < index)) index = at
+        }
+
+        // Роль с новой строки без маркера — тоже переход к чужой реплике.
+        Regex("\\n\\s*(user|assistant|system)\\s", RegexOption.IGNORE_CASE)
+            .find(buffer)?.let { if (it.range.first < index || index < 0) index = it.range.first }
+
+        return index
+    }
+
     override fun completeStream(prompt: String, maxTokens: Int, onSentence: (String) -> Unit): String {
+
         val current = model ?: return ""
 
         val builder = StringBuilder()
@@ -96,45 +144,56 @@ class NativeLlamaCompleter(
                 .setTemperature(0.3f)
                 .setTopP(0.9f)
 
-            // use generate() which returns an iterable of tokens
+            // generate() отдаёт текст по токенам — на этом держится стриминг в TTS.
             val tokens = current.generate(parameters)
-            var tokenCount = 0
 
             for (token in tokens) {
-                tokenCount++
                 val tokenText = token.text
                 builder.append(tokenText)
                 sentenceBuffer.append(tokenText)
 
-                // Check for sentence delimiters: . ! ? … \n
+                // Шаблон полез дальше ответа: отдаём что было до маркера и стоп.
+                val tail = templateTailIndex(sentenceBuffer)
+                if (tail >= 0) {
+                    val sentence = cleanStreamSentence(sentenceBuffer.substring(0, tail)).trim()
+                    if (sentence.isNotEmpty()) {
+                        onSentence(sentence)
+                    }
+                    sentenceBuffer.setLength(0)
+                    break
+                }
+
+                // Знак конца предложения — кусок можно озвучивать.
                 val lastChar = tokenText.lastOrNull() ?: ' '
-                if (lastChar == '.' || lastChar == '!' || lastChar == '?' || lastChar == '…' || lastChar == '\n') {
+                if (lastChar == '.' || lastChar == '!' || lastChar == '?' ||
+                    lastChar == '…' || lastChar == '\n'
+                ) {
                     val sentence = cleanStreamSentence(sentenceBuffer.toString()).trim()
                     if (sentence.isNotEmpty()) {
                         onSentence(sentence)
                     }
-                    sentenceBuffer.clear()
+                    sentenceBuffer.setLength(0)
                 } else if (sentenceBuffer.length >= 120) {
-                    // If we have more than 120 chars without a sentence delimiter, cut by word
+
+                    // Долгий кусок без знака — режем по границе слова.
                     val lastSpace = sentenceBuffer.lastIndexOf(' ')
                     if (lastSpace > 0) {
                         val sentence = cleanStreamSentence(sentenceBuffer.substring(0, lastSpace)).trim()
                         if (sentence.isNotEmpty()) {
                             onSentence(sentence)
                         }
-                        sentenceBuffer.delete(0, lastSpace)
+                        sentenceBuffer.delete(0, lastSpace + 1)
                     } else {
-                        // No space found, cut at 120 chars anyway
                         val sentence = cleanStreamSentence(sentenceBuffer.toString()).trim()
                         if (sentence.isNotEmpty()) {
                             onSentence(sentence)
                         }
-                        sentenceBuffer.clear()
+                        sentenceBuffer.setLength(0)
                     }
                 }
             }
 
-            // Send any remaining text
+            // Остаток без знака конца тоже озвучиваем (обрыв на полуслове — не тихо же).
             val remaining = cleanStreamSentence(sentenceBuffer.toString()).trim()
             if (remaining.isNotEmpty()) {
                 onSentence(remaining)
@@ -145,7 +204,6 @@ class NativeLlamaCompleter(
         } catch (e: Throwable) {
             onLog("llama stream error: ${e.message}")
 
-            // Send remaining if any
             val remaining = cleanStreamSentence(sentenceBuffer.toString()).trim()
             if (remaining.isNotEmpty()) {
                 onSentence(remaining)
@@ -164,12 +222,5 @@ class NativeLlamaCompleter(
         } finally {
             model = null
         }
-    }
-    // Очистка строки от служебных маркеров и ролей для стриминга в TTS.
-    private fun cleanStreamSentence(text: String): String {
-        var s = text
-        s = s.replace("\u0007", " ")
-        s = s.replace("\n", "")
-        return s.trim()
     }
 }

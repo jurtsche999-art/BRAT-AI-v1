@@ -75,6 +75,18 @@ class LlmRouter(
         // а не отдаём сразу «не ответила» (первый после паузы вопрос терялся).
         if (!engine.isLoaded()) {
 
+            // Слишком большая модель не грузим вовсе: иначе она поднималась
+            // в обход лимита и отвечала дольше таймаута («модель не включается»).
+            val modelFile = java.io.File(modelPath)
+            if (modelPath.isNotEmpty() && modelFile.length() > LlmModelManager.MAX_LOAD_BYTES) {
+                onLog(
+                    "llm: модель ${modelFile.name} ${modelFile.length() / 1024 / 1024} МБ " +
+                        "больше лимита — не включаю"
+                )
+                onResult(null)
+                return
+            }
+
             // Файл модели битый/нечитаемый: без капы этот цикл крутился бы
             // вечно — пользователь ждал «Думаю…» минутами и слышал тишину.
             if (attempts >= MAX_LOAD_ATTEMPTS) {
@@ -117,54 +129,95 @@ class LlmRouter(
     }
 
     // Стриминг: генерирует предложения по мере готовности и кидает в TTS.
-    // Возвращает null, если модель не загружена или время вышло на первое предложение.
-    // Используется в MainActivity для живой речи.
+    // Умеет дождаться загрузки модели (первый после паузы вопрос): грузим и ждём
+    // как в answerAsync, потом стримим. Возвращает false, если стримить нечем.
     fun answerStream(
         command: AssistantCommand,
         phrase: String,
         tts: TtsEngine,
-        onFirstSentenceReady: ((Long) -> Unit)? = null, // вызывается с задержкой до первого предложения
-        onResult: ((Int, Int) -> Unit)? = null // (totalChars, sentenceCount)
+        onFirstSentenceReady: ((Long) -> Unit)? = null,
+        onResult: ((Int, Int) -> Unit)? = null // (totalChars, sentenceCount); 0 предложений — неудача
     ): Boolean {
-        if (!canAskAfterLoad(command)) return false
-        if (!engine.isLoaded()) return false
 
-        // Запускаем генерацию в фоновом потоке
-        Thread({
+        if (!canAskAfterLoad(command)) return false
+
+        // Слишком большая модель не включается вовсе: честный отказ вместо
+        // «грузится 7 секунд и молчит» (t-lite 3,5 ГБ отвечала дольше 20 с).
+        val file = java.io.File(modelPath)
+        if (modelPath.isNotEmpty() && file.length() > LlmModelManager.MAX_LOAD_BYTES) {
+            onLogPublic(
+                "llm: модель ${file.name} ${file.length() / 1024 / 1024} МБ больше лимита " +
+                    "${LlmModelManager.MAX_LOAD_BYTES / 1024 / 1024} МБ — не включаю"
+            )
+            return false
+        }
+
+        fun streamNow() {
             calls++
+
             val startTime = System.currentTimeMillis()
             var firstSentenceTime = -1L
             var totalChars = 0
             var sentenceCount = 0
 
-            val fullText = try {
+            try {
                 engine.completer.completeStream(
                     SystemPrompt.build(phrase),
                     LlamaEngine.MAX_TOKENS
                 ) { sentence ->
-                    // Каждое предложение кидаем в TTS
                     if (firstSentenceTime < 0) {
                         firstSentenceTime = System.currentTimeMillis() - startTime
                         onFirstSentenceReady?.invoke(firstSentenceTime)
                         onLogPublic("llm: первое предложение за $firstSentenceTime мс")
                     }
 
-                    // Кидаем в TTS с queueAdd=true — речь идёт непрерывно
                     runCatching { tts.speak(sentence, queueAdd = true) }
                     totalChars += sentence.length
                     sentenceCount++
-
-                    onLogPublic("llm: предложение $sentenceCount: $sentence")
                 }
             } catch (e: Exception) {
                 onLogPublic("llm stream error: ${e.message}")
-                ""
             }
 
             val totalTime = System.currentTimeMillis() - startTime
             onLogPublic("llm: всего $totalChars символов, $sentenceCount предложений за $totalTime мс")
             onResult?.invoke(totalChars, sentenceCount)
-        }, "brat-llm-stream").apply { isDaemon = true }.start()
+        }
+
+        if (engine.isLoaded()) {
+            Thread({ streamNow() }, "brat-llm-stream").apply { isDaemon = true }.start()
+            return true
+        }
+
+        // Модель не поднята (выгрузка по простою / только выбор): грузим и ждём,
+        // затем стримим. Без этого стриминг работал только когда модель уже в памяти.
+        Thread({
+
+            var attempts = 0
+
+            while (attempts < MAX_LOAD_ATTEMPTS && !engine.isLoaded()) {
+                attempts++
+                engine.loadAsync(modelPath)
+
+                val deadline = System.currentTimeMillis() + LOAD_WAIT_MS
+                while (!engine.isLoaded() && System.currentTimeMillis() < deadline) {
+                    try {
+                        Thread.sleep(50)
+                    } catch (e: InterruptedException) {
+                        return@Thread
+                    }
+                }
+            }
+
+            if (!engine.isLoaded()) {
+                onLogPublic("llm: не поднялась после $attempts попыток — отвечаю без неё")
+                onResult?.invoke(0, 0)
+                return@Thread
+            }
+
+            streamNow()
+
+        }, "brat-llm-stream-load").apply { isDaemon = true }.start()
 
         return true
     }

@@ -932,15 +932,15 @@ class MainActivity : Activity() {
                 }
 
                 // Стриминг: модель отдаёт предложения по мере готовности и они
-                // сразу уходят в TTS (queueAdd) — первый звук через секунды,
-                // а не после полного ответа. Без TTS — прежний путь.
+                // сразу уходят в TTS (queueAdd) — первый звук через секунды.
+                // answerStream сам дождётся загрузки модели после простоя.
                 val streamTts: TtsEngine? = when {
                     piperTts.isReady() -> piperTts
                     androidTts.isReady() -> androidTts
                     else -> null
                 }
 
-                val streamStarted = streamTts != null && llmEngine.isLoaded() &&
+                val streamStarted = streamTts != null &&
                     llmRouter.canAskAfterLoad(dispatched.command) &&
                     llmRouter.answerStream(
                         dispatched.command,
@@ -955,6 +955,14 @@ class MainActivity : Activity() {
                         },
                         onResult = { chars, sentences ->
                             onLog("llm: всего $chars символов, $sentences предложений")
+                            if (sentences == 0) {
+                                // Модель не ответила ни одним предложением —
+                                // честный фолбэк, а не тишина.
+                                UiCall.call(this) ui@{
+                                    status.text = "Модель не ответила"
+                                    unknownFallback(phrase)
+                                }
+                            }
                         }
                     )
 
