@@ -416,4 +416,23 @@ class LlmEngineTest {
         )
         assertEquals("шум", cleanStreamSentence("\u0007шум"))
     }
+
+    @Test
+    fun loadProgressIsZeroBeforeLoadAndFullAfter() {
+
+        val completer = FakeCompleter(loaded = false)
+        val engine = LlamaEngine(completer, idleTimeoutMs = 10_000)
+
+        assertEquals(0f, engine.loadProgress())
+
+        engine.loadAsync("/models/q.gguf")
+
+        var waited = 0
+        while (!engine.isLoaded() && waited < 2000) {
+            Thread.sleep(20)
+            waited += 20
+        }
+
+        assertEquals("загруженная модель — полное кольцо", 1f, engine.loadProgress())
+    }
 }

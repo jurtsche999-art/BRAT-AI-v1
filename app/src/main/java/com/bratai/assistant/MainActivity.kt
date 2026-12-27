@@ -342,6 +342,20 @@ class MainActivity : Activity() {
         )
         llmRouter.modelPath = llmModels.modelFile().absolutePath
 
+        // Кольцо на кнопке = прогресс загрузки «мозга», в т.ч. когда модель
+        // грузит роутер по требованию (первый после паузы вопрос), а не
+        // только на старте приложения.
+        llmEngine.onLoadingChanged = { loading ->
+            UiCall.call(this) ui@{
+                // Экран может быть ещё не собран (загрузка стартует в onCreate).
+                if (!::mainScreen.isInitialized || isDestroyed) return@ui
+                if (loading) {
+                    mainScreen.setOrb(OrbState.MODEL_LOADING)
+                }
+                refreshModelState()
+            }
+        }
+
         if (llmModels.isEnabled() && llmModels.isReady()) {
 
             val model = llmModels.modelFile()

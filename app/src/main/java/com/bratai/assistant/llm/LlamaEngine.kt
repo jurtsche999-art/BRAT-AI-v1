@@ -53,6 +53,9 @@ class LlamaEngine(
         if (completer.isLoaded() || loading) return
 
         loading = true
+        loadStartedAt = System.currentTimeMillis()
+        loadExpectedMs = expectedLoadMs(modelPath)
+        onLoadingChanged?.invoke(true)
 
         executor.execute {
             try {
@@ -75,8 +78,38 @@ class LlamaEngine(
                 onLog("загрузка llama: ${e.message}")
             } finally {
                 loading = false
+                onLoadingChanged?.invoke(false)
             }
         }
+    }
+
+    // Прогресс загрузки натива не отдаёт (de.kherud 4.2.0 без колбэка) —
+    // считаем по времени от размера файла: ~0,7 с на 1 ГБ, от 2,5 до 12 с.
+    // Пока грузится — не выше 0.95: «почти» видно, а полным кольцо становится
+    // только реально загруженной моделью.
+    fun loadProgress(): Float {
+
+        if (completer.isLoaded()) return 1f
+        if (!loading || loadStartedAt == 0L || loadExpectedMs <= 0L) return 0f
+
+        val elapsed = System.currentTimeMillis() - loadStartedAt
+
+        return (elapsed.toFloat() / loadExpectedMs).coerceIn(0f, 0.95f)
+    }
+
+    // Сигнал экрану: загрузка началась/закончилась — кольцо прогресса
+    // показывается и когда модель грузит роутер по требованию, не только на старте.
+    var onLoadingChanged: ((Boolean) -> Unit)? = null
+
+    private var loadStartedAt = 0L
+
+    private var loadExpectedMs = 0L
+
+    private fun expectedLoadMs(modelPath: String): Long {
+
+        val gigabytes = java.io.File(modelPath).length() / 1_000_000_000.0
+
+        return (gigabytes * 700.0).toLong().coerceIn(2500L, 12_000L)
     }
 
     // Идёт ли сейчас генерация — экран может показать «Думаю…» и не слать второй вопрос.
@@ -134,9 +167,7 @@ class LlamaEngine(
     }
 
     // Выгрузка по простою. Возвращает true, если модель действительно выгружена.
-    // 0..1 — сколько уже загружено; роутер/экран рисуют кольцо.
-    fun loadProgress(): Float = if (completer.isLoaded()) 1f else completer.loadProgress()
-
+    // Выгрузка по простою. Возвращает true, если модель действительно выгружена.
     fun unloadIfIdle(now: Long = System.currentTimeMillis()): Boolean {
 
         if (!completer.isLoaded()) return false

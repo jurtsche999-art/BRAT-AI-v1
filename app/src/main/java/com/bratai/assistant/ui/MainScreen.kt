@@ -325,6 +325,11 @@ class MainScreen(
     // Прогресс загрузки модели (0..1) и подпись над кнопкой.
     fun setModelLoading(loading: Boolean, progress: Float = 0f) {
 
+        val percent = (progress.coerceIn(0f, 1f) * 100).toInt()
+
+        loadingLabel.text =
+            if (percent > 0) "Загружаю модель… $percent%" else "Загружаю модель…"
+
         loadingLabel.visibility = if (loading && progress < 1f) View.VISIBLE else View.GONE
 
         micButton.setLoadProgress(progress)
