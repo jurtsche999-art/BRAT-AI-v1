@@ -98,7 +98,7 @@ class SettingsScreen : Activity() {
         // 1. Голос.
         val voiceBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         buildVoiceSection(voiceBody)
-        root.addView(section("Голос", R.drawable.ic_speaker, voiceBody, expanded = false))
+        root.addView(section("Голос", R.drawable.ic_speaker, voiceBody, expanded = true))
 
         // 2. Модель распознавания.
         val modelBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -188,31 +188,21 @@ class SettingsScreen : Activity() {
         return bar
     }
 
-    // Заголовок-категория: иконка, название, шеврон. Тап раскрывает/сворачивает тело.
+    // Заголовок-категория: иконка, название, шеврон; тело — ВНУТРИ той же карточки.
+    // Раньше тело было отдельной вьюхой под карточкой — на устройстве оно не появлялось
+    // (тап менял только шеврон), поэтому карточка одна и видимость переключается внутри неё.
     private fun section(title: String, iconRes: Int, body: LinearLayout, expanded: Boolean): View {
 
-        val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(6f), 0, dp(6f))
-        }
-
-        val bar = LinearLayout(this).apply {
+        val cardRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14f), dp(13f), dp(12f), dp(13f))
+            setPadding(dp(14f), dp(14f), dp(12f), dp(14f))
             isClickable = true
-
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14f).toFloat()
-                setColor(Theme.CARD)
-                setStroke(dp(1f), Theme.LINE)
-            }
         }
 
-        bar.addView(RowIcon(this, iconRes), rowIconParams())
+        cardRow.addView(RowIcon(this, iconRes), rowIconParams())
 
-        bar.addView(
+        cardRow.addView(
             TextView(this).apply {
                 text = title
                 textSize = 15.5f
@@ -224,33 +214,40 @@ class SettingsScreen : Activity() {
         )
 
         val chevron = TextView(this).apply {
-            text = "⌄"
+            text = if (expanded) "▲" else "▼"
             textSize = 20f
             setTextColor(Theme.TEXT_SECONDARY)
-            setPadding(dp(10f), 0, dp(4f), dp(2f))
+            setPadding(dp(10f), 0, dp(4f), 0)
         }
 
-        bar.addView(chevron)
+        cardRow.addView(chevron)
 
+        body.setPadding(dp(14f), dp(2f), dp(14f), dp(12f))
         body.visibility = if (expanded) View.VISIBLE else View.GONE
 
-        // Тело карточки — «выдвигается» из-под заголовка, тот же фон, скругление снизу.
-        val bodyCard = LinearLayout(this).apply {
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4f), dp(6f), dp(4f), dp(6f))
-            this.addView(body)
+            setPadding(0, dp(6f), 0, dp(6f))
+
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14f).toFloat()
+                setColor(Theme.CARD)
+                setStroke(dp(1f), Theme.LINE)
+            }
         }
 
-        val section = Section(wrap, bar, chevron, bodyCard, expanded)
+        card.addView(cardRow)
+        card.addView(body)
 
-        bar.setOnClickListener { toggle(section) }
+        val section = Section(card, cardRow, chevron, body, expanded)
 
-        wrap.addView(bar)
-        wrap.addView(bodyCard)
+        // Тап по заголовку — раскрыть/свернуть.
+        cardRow.setOnClickListener { toggle(section) }
 
         sections.add(section)
 
-        return wrap
+        return card
     }
 
     private fun toggle(section: Section) {
@@ -258,7 +255,9 @@ class SettingsScreen : Activity() {
         section.expanded = !section.expanded
 
         section.body.visibility = if (section.expanded) View.VISIBLE else View.GONE
-        section.chevron.text = if (section.expanded) "⌃" else "⌄"
+        section.chevron.text = if (section.expanded) "▲" else "▼"
+        section.body.requestLayout()
+        section.root.requestLayout()
     }
 
     // --- 1. Голос ---
