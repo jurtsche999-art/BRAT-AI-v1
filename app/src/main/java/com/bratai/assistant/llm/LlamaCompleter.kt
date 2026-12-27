@@ -109,7 +109,7 @@ class NativeLlamaCompleter(
                 // Check for sentence delimiters: . ! ? … \n
                 val lastChar = tokenText.lastOrNull() ?: ' '
                 if (lastChar == '.' || lastChar == '!' || lastChar == '?' || lastChar == '…' || lastChar == '\n') {
-                    val sentence = sentenceBuffer.toString().trim()
+                    val sentence = cleanStreamSentence(sentenceBuffer.toString()).trim()
                     if (sentence.isNotEmpty()) {
                         onSentence(sentence)
                     }
@@ -118,14 +118,14 @@ class NativeLlamaCompleter(
                     // If we have more than 120 chars without a sentence delimiter, cut by word
                     val lastSpace = sentenceBuffer.lastIndexOf(' ')
                     if (lastSpace > 0) {
-                        val sentence = sentenceBuffer.substring(0, lastSpace).trim()
+                        val sentence = cleanStreamSentence(sentenceBuffer.substring(0, lastSpace)).trim()
                         if (sentence.isNotEmpty()) {
                             onSentence(sentence)
                         }
                         sentenceBuffer.delete(0, lastSpace)
                     } else {
                         // No space found, cut at 120 chars anyway
-                        val sentence = sentenceBuffer.toString().trim()
+                        val sentence = cleanStreamSentence(sentenceBuffer.toString()).trim()
                         if (sentence.isNotEmpty()) {
                             onSentence(sentence)
                         }
@@ -135,7 +135,7 @@ class NativeLlamaCompleter(
             }
 
             // Send any remaining text
-            val remaining = sentenceBuffer.toString().trim()
+            val remaining = cleanStreamSentence(sentenceBuffer.toString()).trim()
             if (remaining.isNotEmpty()) {
                 onSentence(remaining)
             }
@@ -146,7 +146,7 @@ class NativeLlamaCompleter(
             onLog("llama stream error: ${e.message}")
 
             // Send remaining if any
-            val remaining = sentenceBuffer.toString().trim()
+            val remaining = cleanStreamSentence(sentenceBuffer.toString()).trim()
             if (remaining.isNotEmpty()) {
                 onSentence(remaining)
             }
@@ -164,5 +164,12 @@ class NativeLlamaCompleter(
         } finally {
             model = null
         }
+    }
+    // Очистка строки от служебных маркеров и ролей для стриминга в TTS.
+    private fun cleanStreamSentence(text: String): String {
+        var s = text
+        s = s.replace("\u0007", " ")
+        s = s.replace("\n", "")
+        return s.trim()
     }
 }
