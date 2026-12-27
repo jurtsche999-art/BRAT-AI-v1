@@ -442,4 +442,33 @@ class LlmEngineTest {
 
         assertEquals("загруженная модель — полное кольцо", 1f, engine.loadProgress())
     }
+
+    @Test
+    fun ggufArchitectureReadsRealHeader() {
+
+        // Проверка на настоящих GGUF с телефона (если смонтированы): qwen2 грузится,
+        // qwen3 — нет, движок обязан отличать их до вызова натива.
+        val qwen2 = File("/var/minis/mounts/модели/qwen2.5-3b-q4km.gguf")
+        val qwen3 = File("/var/minis/mounts/модели/Qwen3-4B-Q4_K_M.gguf")
+
+        if (qwen2.isFile) {
+            val arch2 = LlamaEngine(FakeCompleter(loaded = false), idleTimeoutMs = 10_000)
+                .ggufArchitecture(qwen2.absolutePath)
+            assertEquals("qwen2", arch2)
+            assertTrue(
+                "qwen2 поддерживается движком",
+                "qwen2" in LlamaEngine.SUPPORTED_ARCHITECTURES
+            )
+        }
+
+        if (qwen3.isFile) {
+            val arch3 = LlamaEngine(FakeCompleter(loaded = false), idleTimeoutMs = 10_000)
+                .ggufArchitecture(qwen3.absolutePath)
+            assertEquals("qwen3", arch3)
+            assertFalse(
+                "qwen3 не поддерживается нативной libjllama.so",
+                "qwen3" in LlamaEngine.SUPPORTED_ARCHITECTURES
+            )
+        }
+    }
 }

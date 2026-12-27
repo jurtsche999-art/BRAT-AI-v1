@@ -7,6 +7,23 @@ import java.util.concurrent.TimeoutException
 
 // Четвёртая ступень: локальная модель, если правила не поняли фразу.
 // Жёсткие рамки: ответ не дольше 3 секунд, выгрузка после 60 секунд простоя.
+
+// Чтение little-endian чисел из GGUF-заголовка.
+private fun java.io.RandomAccessFile.readIntLe(): Int {
+    val b = ByteArray(4)
+    readFully(b)
+    return (b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8) or
+        ((b[2].toInt() and 0xFF) shl 16) or ((b[3].toInt() and 0xFF) shl 24)
+}
+
+private fun java.io.RandomAccessFile.readLongLe(): Long {
+    val b = ByteArray(8)
+    readFully(b)
+    var v = 0L
+    for (i in 7 downTo 0) v = (v shl 8) or (b[i].toLong() and 0xFF)
+    return v
+}
+
 class LlamaEngine(
     // internal: LlmRouter в том же модуле делает стриминг через тот же completer.
     internal val completer: LlamaCompleter,
@@ -32,6 +49,9 @@ class LlamaEngine(
 
         // Ниже этого размера GGUF — недокачанный файл, не модель (50 МБ).
         const val MIN_MODEL_BYTES = 50L * 1024 * 1024
+
+        // Архитектуры, которые умеет нативная libjllama.so (проверено по строкам .so).
+        val SUPPORTED_ARCHITECTURES = setOf("llama", "phi3", "gemma", "gemma3", "mistral", "qwen2")
 
         // Проверка заголовка GGUF: в тестах фейки грузят «пути-пустышки»,
         // поэтому её можно выключить через checkFilesOnLoad = false (тесты).
@@ -89,6 +109,18 @@ class LlamaEngine(
                     return@execute
                 }
 
+                // Архитектура внутри GGUF: наша libjllama.so знает llama, phi3,
+                // gemma/gemma3, mistral, qwen2 — на qwen3/qwen35/gemma4 падает
+                // общей «could not load model from given file path».
+                if (checkFilesOnLoad) {
+                    val arch = ggufArchitecture(modelPath)
+                    if (arch != null && arch !in SUPPORTED_ARCHITECTURES) {
+                        lastLoadError = "Модель не поддерживается: $arch. Возьмите Qwen2.5 или Gemma"
+                        onLog("llama: архитектура «$arch» не поддерживается этим движком")
+                        return@execute
+                    }
+                }
+
                 val ok = completer.load(modelPath, threads, contextSize)
 
                 if (ok) {
@@ -112,6 +144,64 @@ class LlamaEngine(
                 onLoadingChanged?.invoke(false)
             }
         }
+    }
+
+    // general.architecture из заголовка GGUF: читаем только строковые ключи
+    // до нужного, значения остальных пропускаем по типу.
+    // Проверяется тестом на настоящих файлах моделей.
+    fun ggufArchitecture(modelPath: String): String? {
+
+        return try {
+            java.io.RandomAccessFile(modelPath, "r").use { file ->
+
+                val magic = ByteArray(4)
+                file.readFully(magic)
+                if (String(magic, Charsets.US_ASCII) != "GGUF") return null
+
+                file.readIntLe()            // version
+                file.readLongLe()           // tensor count
+                val kvCount = file.readLongLe()
+
+                repeat(kvCount.coerceAtMost(64L).toInt()) {
+
+                    val keyBytes = ByteArray(file.readLongLe().toInt())
+                    file.readFully(keyBytes)
+                    val key = String(keyBytes, Charsets.UTF_8)
+
+                    when (val type = file.readIntLe()) {
+                        8 -> {
+                            val length = file.readLongLe().toInt()
+                            val value = ByteArray(length)
+                            file.readFully(value)
+                            if (key == "general.architecture") {
+                                return String(value, Charsets.UTF_8)
+                            }
+                        }
+                        9 -> { // array: тип + количество, значения пропускаем
+                            file.readIntLe()
+                            val count = file.readLongLe()
+                            file.skipBytes((count * 8).toInt())
+                        }
+                        else -> file.skipBytes(valueSize(type))
+                    }
+                }
+
+                null
+            }
+        } catch (e: Exception) {
+            onLog("llama: архитектуру не прочитал (${e.message})")
+            null
+        }
+    }
+
+    // Размер значения GGUF-метаданных по типу.
+    private fun valueSize(type: Int): Int = when (type) {
+        0, 1 -> 1     // uint8, int8
+        2, 3 -> 2     // uint16, int16
+        4, 5 -> 4     // uint32, int32
+        6, 7 -> 8     // uint32/int32... float32(6), bool(7)
+        10, 11, 12 -> 8
+        else -> 4
     }
 
     // Первые 4 байта GGUF: «GGUF» у настоящего файла, мусор/пусто — у битого.
