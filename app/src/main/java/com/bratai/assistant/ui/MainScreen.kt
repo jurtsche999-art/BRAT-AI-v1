@@ -52,6 +52,7 @@ class MainScreen(
         const val BAR_BOTTOM_PADDING_DP = 4f
         const val RING_STROKE_DP = 3f
         const val GLOW_RADIUS_DP = 100f
+        const val GLOW_CORE_DP = 36f
         const val SHOW_LINES = 3
 
         // Линия-разделитель: светлый холодный серый палитры C.
@@ -554,13 +555,14 @@ class MainScreen(
             invalidate()
         }
 
-        // Центр пятна — нижняя кромка кнопки, в координатах корневого слоя.
+        // Центр пятна — ровно центр кнопки, в координатах корневого слоя.
+        // Берём из тех же границ View, что и сама кнопка: отдельного расчёта нет.
         fun refreshCenter() {
 
             if (micButton.width == 0) return
 
             centerX = micButton.x + micButton.width / 2f
-            centerY = micButton.y + micButton.height
+            centerY = micButton.y + micButton.height / 2f
 
             invalidate()
         }
@@ -574,36 +576,38 @@ class MainScreen(
 
             if (!active || centerX <= 0f || centerY <= 0f) return
 
+            val ringRadius = dp(Metrics.GLOW_CORE_DP).toFloat()
+
             val glowRadius = dp(Metrics.GLOW_RADIUS_DP).toFloat()
 
             val base = RingPalette.LISTENING_GLOW
 
-            // Ядро — ярче и компактнее, вокруг — мягкое рассеивание.
+            // Ядро = радиус кнопки (36 dp): яркое вплотную под ней.
             glowPaint.shader = RadialGradient(
                 centerX,
                 centerY,
-                glowRadius * 0.42f,
+                ringRadius,
                 intArrayOf(
-                    (base and 0x00FFFFFF) or (0x99 shl 24),
-                    (base and 0x00FFFFFF) or (0x55 shl 24),
+                    (base and 0x00FFFFFF) or (0xB3 shl 24),   // 70%
+                    (base and 0x00FFFFFF) or (0x66 shl 24),   // 40%
                     base and 0x00FFFFFF
                 ),
-                floatArrayOf(0f, 0.45f, 1f),
+                floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
 
-            canvas.drawCircle(centerX, centerY, glowRadius * 0.42f, glowPaint)
+            canvas.drawCircle(centerX, centerY, ringRadius, glowPaint)
 
-            // Внешний ореол — от кромки кнопки, чтобы свет читался как «снизу».
+            // Ореол 100 dp от того же центра — свет расходится из-под кнопки.
             glowPaint.shader = RadialGradient(
                 centerX,
                 centerY,
                 glowRadius,
                 intArrayOf(
-                    (base and 0x00FFFFFF) or (0x3D shl 24),
+                    (base and 0x00FFFFFF) or (0x4D shl 24),   // 30%
                     base and 0x00FFFFFF
                 ),
-                floatArrayOf(0.18f, 1f),
+                floatArrayOf(0.36f, 1f),
                 Shader.TileMode.CLAMP
             )
 
