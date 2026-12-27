@@ -23,6 +23,8 @@ class LlmRouterLoadCapTest {
 
         override fun complete(prompt: String, maxTokens: Int): String = ""
 
+        override fun completeStream(prompt: String, maxTokens: Int, onSentence: (String) -> Unit): String = ""
+
         override fun unload() = Unit
     }
 
@@ -80,6 +82,11 @@ class LlmRouterLoadCapTest {
             override fun isLoaded(): Boolean = loadedFlag
 
             override fun complete(prompt: String, maxTokens: Int): String = "Готов."
+
+            override fun completeStream(prompt: String, maxTokens: Int, onSentence: (String) -> Unit): String {
+                onSentence("Готов.")
+                return "Готов."
+            }
 
             override fun unload() {
                 loadedFlag = false

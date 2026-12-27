@@ -8,7 +8,8 @@ import java.util.concurrent.TimeoutException
 // Четвёртая ступень: локальная модель, если правила не поняли фразу.
 // Жёсткие рамки: ответ не дольше 3 секунд, выгрузка после 60 секунд простоя.
 class LlamaEngine(
-    private val completer: LlamaCompleter,
+    // internal: LlmRouter в том же модуле делает стриминг через тот же completer.
+    internal val completer: LlamaCompleter,
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val idleTimeoutMs: Long = DEFAULT_IDLE_MS,
     private val onLog: (String) -> Unit = {}

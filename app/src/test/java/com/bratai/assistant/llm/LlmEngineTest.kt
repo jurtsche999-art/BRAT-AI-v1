@@ -49,6 +49,17 @@ class LlmEngineTest {
             return answer
         }
 
+        override fun completeStream(prompt: String, maxTokens: Int, onSentence: (String) -> Unit): String {
+            completes++
+            lastPrompt = prompt
+            // Как настоящий стример: отдаём готовую строку по предложениям.
+            answer.split('.', '!', '?', '…', '\n')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach { onSentence(it + ".") }
+            return answer
+        }
+
         override fun unload() {
             unloads++
             loaded = false
@@ -344,4 +355,45 @@ class LlmEngineTest {
         engine.ask("три")
         assertEquals(2, completer.completes)
     }
+
+    @Test
+    fun completeStreamReturnsSentences() {
+
+        // Фейк режет готовую строку по . ! ? … \n — три предложения тремя вызовами.
+        val completer = FakeCompleter(loaded = true, answer = "Раз. Два. Три.")
+
+        val sentences = mutableListOf<String>()
+
+        val fullText = completer.completeStream("тест", 64) { sentence ->
+            sentences.add(sentence)
+        }
+
+        assertEquals("Раз. Два. Три.", fullText)
+        assertEquals(listOf("Раз.", "Два.", "Три."), sentences)
+    }
+
+    @Test
+    fun completeStreamHandlesEdgeCases() {
+
+        // Обрыв на полуслове: последний кусок без точки всё равно отдаётся.
+        val completer = FakeCompleter(loaded = true, answer = "Это очень большой период. И её появ")
+
+        val sentences = mutableListOf<String>()
+
+        completer.completeStream("тест", 64) { sentence ->
+            sentences.add(sentence)
+        }
+
+        assertEquals(2, sentences.size)
+        assertEquals("Это очень большой период.", sentences[0])
+        assertTrue("хвост без точки тоже озвучиваем", sentences[1].startsWith("И её появ"))
+
+        // Пустой ответ — ни одного вызова, пустая строка.
+        val empty = FakeCompleter(loaded = true, answer = "")
+        val none = mutableListOf<String>()
+
+        assertEquals("", empty.completeStream("тест", 64) { none.add(it) })
+        assertTrue("на пустом ответе TTS не дёргаем", none.isEmpty())
+    }
+
 }

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.util.Log
 import android.view.View
 import android.widget.TextView
 import android.widget.EditText
@@ -286,6 +287,11 @@ class MainActivity : Activity() {
 
 
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // Единая точка логов llm/озвучки (фильтр в logcat: BRAT).
+    private fun onLog(msg: String) {
+        android.util.Log.w("BRAT", msg)
+    }
 
 
     private companion object {
@@ -923,6 +929,39 @@ class MainActivity : Activity() {
                 } else {
                     // Модель может думать до 20 с: не держим кнопку «слушающей».
                     mainScreen.setOrb(OrbState.THINKING)
+                }
+
+                // Стриминг: модель отдаёт предложения по мере готовности и они
+                // сразу уходят в TTS (queueAdd) — первый звук через секунды,
+                // а не после полного ответа. Без TTS — прежний путь.
+                val streamTts: TtsEngine? = when {
+                    piperTts.isReady() -> piperTts
+                    androidTts.isReady() -> androidTts
+                    else -> null
+                }
+
+                val streamStarted = streamTts != null && llmEngine.isLoaded() &&
+                    llmRouter.canAskAfterLoad(dispatched.command) &&
+                    llmRouter.answerStream(
+                        dispatched.command,
+                        phrase,
+                        streamTts,
+                        onFirstSentenceReady = { ms ->
+                            onLog("llm: первое предложение за $ms мс")
+                            UiCall.call(this) ui@{
+                                status.text = "Говорю (стриминг)"
+                                mainScreen.setOrb(OrbState.SPEAKING)
+                            }
+                        },
+                        onResult = { chars, sentences ->
+                            onLog("llm: всего $chars символов, $sentences предложений")
+                        }
+                    )
+
+                if (streamStarted) {
+                    showNotThis(logId)
+                    understandingLog.update(logId, "llm-stream")
+                    return
                 }
 
                 llmRouter.answerAsync(dispatched.command, phrase) { llmAnswer ->
