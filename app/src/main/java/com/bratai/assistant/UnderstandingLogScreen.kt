@@ -1,5 +1,7 @@
 package com.bratai.assistant
 
+import com.bratai.assistant.ui.theme.Theme
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
@@ -37,19 +39,19 @@ class UnderstandingLogScreen : Activity() {
 
         log = UnderstandingLog(SharedPreferencesLogStorage(this))
 
-        window.statusBarColor = Color.rgb(15, 15, 15)
-        window.navigationBarColor = Color.rgb(15, 15, 15)
+        window.statusBarColor = Theme.BG
+        window.navigationBarColor = Theme.BG
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 28, 28, 28)
-            setBackgroundColor(Color.rgb(15, 15, 15))
+            setBackgroundColor(Theme.BG)
         }
 
         val title = TextView(this).apply {
             text = "Журнал понимания"
             textSize = 26f
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             setPadding(0, 10, 0, 4)
         }
 
@@ -138,7 +140,7 @@ class UnderstandingLogScreen : Activity() {
                 TextView(this).apply {
                     text = "Журнал пуст"
                     textSize = 18f
-                    setTextColor(Color.LTGRAY)
+                    setTextColor(Theme.TEXT_SECONDARY)
                     gravity = Gravity.CENTER
                     setPadding(0, 60, 0, 60)
                 }
@@ -153,7 +155,7 @@ class UnderstandingLogScreen : Activity() {
 
             listLayout.addView(
                 TextView(this).apply {
-                    setBackgroundColor(Color.rgb(40, 40, 40))
+                    setBackgroundColor(Theme.LINE)
                     height = 1
                 }
             )
@@ -165,14 +167,14 @@ class UnderstandingLogScreen : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 20, 16, 20)
-            setBackgroundColor(Color.rgb(24, 24, 24))
+            setBackgroundColor(Theme.PANEL)
         }
 
         row.addView(
             TextView(this).apply {
                 text = entry.phrase
                 textSize = 15f
-                setTextColor(Color.WHITE)
+                setTextColor(Theme.TEXT)
             }
         )
 
@@ -180,7 +182,7 @@ class UnderstandingLogScreen : Activity() {
             TextView(this).apply {
                 text = entry.resolved + " · " + entry.confidence
                 textSize = 13f
-                setTextColor(Color.rgb(150, 150, 150))
+                setTextColor(Theme.TEXT_SECONDARY)
                 setPadding(0, 4, 0, 0)
             }
         )
@@ -200,7 +202,7 @@ class UnderstandingLogScreen : Activity() {
             TextView(this).apply {
                 text = details
                 textSize = 12f
-                setTextColor(Color.GRAY)
+                setTextColor(Theme.TEXT_MUTED)
                 setPadding(0, 4, 0, 0)
             }
         )
@@ -337,7 +339,7 @@ class UnderstandingLogScreen : Activity() {
                 TextView(this).apply {
                     text = "${group.phrase} — ${group.count} раз"
                     textSize = 15f
-                    setTextColor(Color.WHITE)
+                    setTextColor(Theme.TEXT)
                     setPadding(0, 6, 0, 2)
                 }
             )
@@ -383,7 +385,7 @@ class UnderstandingLogScreen : Activity() {
         val input = EditText(this).apply {
             hint = "Что отвечать на «$question»"
             setText(suggested ?: "")
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             setHintTextColor(Color.GRAY)
         }
 

@@ -72,7 +72,7 @@ class Toggle(context: Context) : View(context) {
 
         val radius = height / 2f
 
-        trackPaint.color = if (on) Theme.accent(82) else Theme.white(24)
+        trackPaint.color = if (on) Theme.accent(110) else Theme.LINE
 
         canvas.drawRoundRect(
             0f, 0f, width.toFloat(), height.toFloat(),
@@ -82,7 +82,7 @@ class Toggle(context: Context) : View(context) {
 
         val knobX = dp(2f) + knobPosition * knobTravel
 
-        knobPaint.color = if (on) Theme.ACCENT else Theme.TEXT_SECONDARY
+        knobPaint.color = if (on) Theme.ACCENT else Theme.TEXT_MUTED
 
         canvas.drawCircle(
             knobX + dp(Dimens.TOGGLE_KNOB) / 2f,

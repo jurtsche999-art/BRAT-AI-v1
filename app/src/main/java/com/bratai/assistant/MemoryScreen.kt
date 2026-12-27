@@ -1,5 +1,7 @@
 package com.bratai.assistant
 
+import com.bratai.assistant.ui.theme.Theme
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
@@ -32,19 +34,19 @@ class MemoryScreen : Activity() {
 
         memory = LongTermMemory(SharedPreferencesFactStorage(this))
 
-        window.statusBarColor = Color.rgb(15, 15, 15)
-        window.navigationBarColor = Color.rgb(15, 15, 15)
+        window.statusBarColor = Theme.BG
+        window.navigationBarColor = Theme.BG
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 28, 28, 28)
-            setBackgroundColor(Color.rgb(15, 15, 15))
+            setBackgroundColor(Theme.BG)
         }
 
         val title = TextView(this).apply {
             text = "Что БРАТ знает"
             textSize = 28f
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             gravity = Gravity.CENTER
             setPadding(0, 10, 0, 20)
         }
@@ -117,7 +119,7 @@ class MemoryScreen : Activity() {
                 TextView(this).apply {
                     text = "Пока ничего не запомнил"
                     textSize = 18f
-                    setTextColor(Color.LTGRAY)
+                    setTextColor(Theme.TEXT_SECONDARY)
                     gravity = Gravity.CENTER
                     setPadding(0, 60, 0, 60)
                 }
@@ -130,7 +132,7 @@ class MemoryScreen : Activity() {
             listLayout.addView(buildRow(fact))
             listLayout.addView(
                 TextView(this).apply {
-                    setBackgroundColor(Color.rgb(40, 40, 40))
+                    setBackgroundColor(Theme.LINE)
                     height = 1
                 }
             )
@@ -142,7 +144,7 @@ class MemoryScreen : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 20, 16, 20)
-            setBackgroundColor(Color.rgb(24, 24, 24))
+            setBackgroundColor(Theme.PANEL)
         }
 
         val top = LinearLayout(this).apply {
@@ -158,20 +160,20 @@ class MemoryScreen : Activity() {
         val labelView = TextView(this).apply {
             text = fact.label
             textSize = 16f
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             setTypeface(typeface, Typeface.BOLD)
         }
 
         val valueView = TextView(this).apply {
             text = fact.value
             textSize = 15f
-            setTextColor(Color.rgb(220, 220, 220))
+            setTextColor(Theme.TEXT_SECONDARY)
         }
 
         val metaView = TextView(this).apply {
             text = formatDate(fact.updatedAt) + " · " + shorten(fact.source)
             textSize = 12f
-            setTextColor(Color.GRAY)
+            setTextColor(Theme.TEXT_MUTED)
             setPadding(0, 6, 0, 0)
         }
 
@@ -217,9 +219,9 @@ class MemoryScreen : Activity() {
             if (child is LinearLayout) {
                 child.setBackgroundColor(
                     if (child.tag == selectedKey) {
-                        Color.rgb(40, 55, 40)
+                        Theme.CARD
                     } else {
-                        Color.rgb(24, 24, 24)
+                        Theme.PANEL
                     }
                 )
             }

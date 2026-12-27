@@ -2,32 +2,32 @@ package com.bratai.assistant.ui.theme
 
 import android.graphics.Color
 
-// Тема главного экрана в одном файле. Все цвета — константы,
-// чтобы другие экраны брали их отсюда и не разъезжались.
+// Тема приложения — палитра C «Холодный туман» (утверждена владельцем).
+// Раньше здесь была тёмная золотая схема; все экраны (настройки, память,
+// журнал, события) берут цвета отсюда, поэтому смена палитры одна на всех.
 object Theme {
 
-    const val BG = 0xFF0A0B0D.toInt()
+    // Фон экранов.
+    const val BG = 0xFFF0F3F6.toInt()
 
-    const val TEXT = 0xFFF2F4F7.toInt()
-    const val TEXT_SECONDARY = 0xFF8B939F.toInt()
-    const val TEXT_MUTED = 0xFF67707C.toInt()
-    const val TEXT_TILE = 0xFFDFE4EA.toInt()
-    const val TEXT_ON_ACCENT = 0xFF1A1207.toInt()
-    const val TEXT_SEGMENT_ACTIVE = 0xFFF0DCC0.toInt()
+    // Панели и карточки — темнее фона на полтона.
+    const val PANEL = 0xFFE6EBF0.toInt()
+    const val CARD = 0xFFFBFCFD.toInt()
+    const val LINE = 0xFFD6DEE6.toInt()
 
-    const val ACCENT = 0xFFC8A06A.toInt()
-    const val ACCENT_DEEP = 0xFF8F6C3F.toInt()
-    const val SUCCESS = 0xFF54D38A.toInt()
-    const val ERROR = 0xFFD3524E.toInt()
+    // Текст.
+    const val TEXT = 0xFF1A2129.toInt()
+    const val TEXT_SECONDARY = 0xFF58636F.toInt()
+    const val TEXT_MUTED = 0xFF8A96A3.toInt()
+    const val TEXT_TILE = 0xFF1A2129.toInt()
+    const val TEXT_ON_ACCENT = 0xFFFFFFFF.toInt()
+    const val TEXT_SEGMENT_ACTIVE = 0xFF1A2129.toInt()
 
-    const val ORB_LIGHT = 0xFFFFF0D7.toInt()
-    const val ORB_MID = 0xFF785830.toInt()
-    const val ORB_BASE_IN = 0xFF1A1C21.toInt()
-    const val ORB_BASE_OUT = 0xFF0D0F12.toInt()
-    const val ORB_COOL = 0xFF5A8CC8.toInt()
-    const val ORB_CENTER_BG = 0x8E0C0D10.toInt() // rgba(12,13,16,.55)
-    const val ORB_CENTER_STROKE = 0x38FFEBD2.toInt() // rgba(255,235,210,.22)
-    const val ORB_MIC = 0xFFFFE9CF.toInt()
+    // Акценты — те же, что кольцо кнопки на главном.
+    const val ACCENT = 0xFF2E6F8E.toInt()
+    const val ACCENT_DEEP = 0xFF255A73.toInt()
+    const val SUCCESS = 0xFF2C8C8C.toInt()
+    const val ERROR = 0xFFB45B57.toInt()
 
     fun accent(alpha: Int): Int = applyAlpha(ACCENT, alpha)
 
@@ -35,9 +35,11 @@ object Theme {
 
     fun white(alpha: Int): Int = applyAlpha(Color.WHITE, alpha)
 
-    fun cool(alpha: Int): Int = applyAlpha(ORB_COOL, alpha)
+    fun black(alpha: Int): Int = applyAlpha(Color.BLACK, alpha)
 
-    fun warm(alpha: Int): Int = applyAlpha(0xFFE1C89A.toInt(), alpha)
+    fun cool(alpha: Int): Int = applyAlpha(ACCENT, alpha)
+
+    fun warm(alpha: Int): Int = applyAlpha(0xFFD6DEE6.toInt(), alpha)
 
     // alpha 0..255
     private fun applyAlpha(color: Int, alpha: Int): Int {

@@ -24,8 +24,8 @@ class NotificationsScreen : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        window.statusBarColor = Color.rgb(10, 11, 13)
-        window.navigationBarColor = Color.rgb(10, 11, 13)
+        window.statusBarColor = Theme.BG
+        window.navigationBarColor = Theme.BG
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

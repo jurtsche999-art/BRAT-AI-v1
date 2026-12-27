@@ -180,13 +180,13 @@ class QaScreen : Activity() {
 
         val question = EditText(this).apply {
             hint = "На какой вопрос отвечать"
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             setHintTextColor(Color.GRAY)
         }
 
         val answer = EditText(this).apply {
             hint = "Что отвечать"
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             setHintTextColor(Color.GRAY)
         }
 
@@ -225,7 +225,7 @@ class QaScreen : Activity() {
         val question = EditText(this).apply {
             hint = "Вопрос"
             setText(fact.question)
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
         }
 
         container.addView(question)
@@ -247,7 +247,7 @@ class QaScreen : Activity() {
                 val field = EditText(this@QaScreen).apply {
                     hint = "Вариант ответа ${index + 1}"
                     setText(fact.answers.getOrNull(index) ?: "")
-                    setTextColor(Color.WHITE)
+                    setTextColor(Theme.TEXT)
                 }
 
                 answerFields.add(field)
