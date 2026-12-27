@@ -3,12 +3,19 @@ package com.bratai.assistant.llm
 import com.bratai.assistant.AssistantCommand
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 // Регрессия на «молчит минутами»: файл модели битый, движок не грузится,
 // а роутер крутил цикл загрузки бесконечно — пользователь ждал «Думаю…».
 // Теперь максимум MAX_LOAD_ATTEMPTS попыток на вопрос, дальше честный фолбэк.
 class LlmRouterLoadCapTest {
+
+    @Before
+    fun disableFileChecksForFakes() {
+        // Фейки грузят пути-пустышки: проверку заголовка GGUF выключаем.
+        LlamaEngine.checkFilesOnLoad = false
+    }
 
     private class BrokenCompleter : LlamaCompleter {
 

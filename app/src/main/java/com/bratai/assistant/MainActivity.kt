@@ -351,6 +351,13 @@ class MainActivity : Activity() {
                 if (!::mainScreen.isInitialized || isDestroyed) return@ui
                 if (loading) {
                     mainScreen.setOrb(OrbState.MODEL_LOADING)
+                } else {
+                    // Отказ загрузки видно словами, а не только в logcat.
+                    llmEngine.lastLoadError?.let { reason ->
+                        status.text = reason
+                        chatFeed.add(false, "$reason. Перекачайте мозг в настройках.")
+                        mainScreen.setLines(chatFeed.lines())
+                    }
                 }
                 refreshModelState()
             }

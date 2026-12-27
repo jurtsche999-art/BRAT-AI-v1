@@ -29,6 +29,13 @@ class LlamaEngine(
         // 1–2 предложения обычно укладываются в 30–50 токенов; 64 — с запасом,
         // чтобы модель успевала сама закрыть реплику и не «уходила» в шаблон.
         const val MAX_TOKENS = 64
+
+        // Ниже этого размера GGUF — недокачанный файл, не модель (50 МБ).
+        const val MIN_MODEL_BYTES = 50L * 1024 * 1024
+
+        // Проверка заголовка GGUF: в тестах фейки грузят «пути-пустышки»,
+        // поэтому её можно выключить через checkFilesOnLoad = false (тесты).
+        @Volatile var checkFilesOnLoad: Boolean = true
     }
 
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -60,14 +67,38 @@ class LlamaEngine(
         executor.execute {
             try {
                 val startedAt = System.currentTimeMillis()
+
+                // Битый/недокачанный GGUF llama.cpp отказывается грузить общей фразой
+                // «could not load model from given file path» — проверяем магию сами,
+                // чтобы в логе и на экране была честная причина.
+                val header = if (checkFilesOnLoad) ggufMagic(modelPath) else "GGUF"
+                if (header != "GGUF") {
+                    lastLoadError = "Модель битая: начало файла «$header», не GGUF"
+                    onLog(
+                        "llama: файл не GGUF (начало «$header») — модель битая/недокачана: " +
+                            "перекачайте её в настройках"
+                    )
+                    return@execute
+                }
+
+                if (checkFilesOnLoad &&
+                    java.io.File(modelPath).length() < MIN_MODEL_BYTES
+                ) {
+                    lastLoadError = "Модель недокачана: файл меньше 50 МБ"
+                    onLog("llama: файл меньше ${MIN_MODEL_BYTES / 1024 / 1024} МБ — недокачан")
+                    return@execute
+                }
+
                 val ok = completer.load(modelPath, threads, contextSize)
 
                 if (ok) {
+                    lastLoadError = null
                     lastUseAt = System.currentTimeMillis()
                     onLog("llama загружена за ${System.currentTimeMillis() - startedAt} мс")
                 } else {
                     // Видимый путь: иначе битая модель выглядит как «молчит» без причины.
                     val file = java.io.File(modelPath)
+                    lastLoadError = "Модель не поднялась (${file.length() / 1024 / 1024} МБ)"
                     onLog(
                         "llama не загрузилась: путь=$modelPath" +
                             " (файл=${if (file.isFile) "есть" else "НЕТ"}," +
@@ -80,6 +111,20 @@ class LlamaEngine(
                 loading = false
                 onLoadingChanged?.invoke(false)
             }
+        }
+    }
+
+    // Первые 4 байта GGUF: «GGUF» у настоящего файла, мусор/пусто — у битого.
+    private fun ggufMagic(modelPath: String): String {
+
+        return try {
+            java.io.RandomAccessFile(modelPath, "r").use { file ->
+                val bytes = ByteArray(4)
+                file.readFully(bytes)
+                String(bytes, Charsets.US_ASCII)
+            }
+        } catch (e: Exception) {
+            "нет доступа: ${e.message}"
         }
     }
 
@@ -100,6 +145,10 @@ class LlamaEngine(
     // Сигнал экрану: загрузка началась/закончилась — кольцо прогресса
     // показывается и когда модель грузит роутер по требованию, не только на старте.
     var onLoadingChanged: ((Boolean) -> Unit)? = null
+
+    // Последняя причина отказа загрузки (битый GGUF, нет файла) — экран показывает её.
+    @Volatile var lastLoadError: String? = null
+        private set
 
     private var loadStartedAt = 0L
 

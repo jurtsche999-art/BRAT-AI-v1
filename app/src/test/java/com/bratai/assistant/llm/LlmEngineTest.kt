@@ -7,12 +7,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 
 // Четвёртая ступень: таймаут 3 с, выгрузка по простою, и главное —
 // правила всегда главнее модели.
 class LlmEngineTest {
+
+    @Before
+    fun disableFileChecksForFakes() {
+        // Фейки грузят пути-пустышки: проверку заголовка GGUF выключаем.
+        LlamaEngine.checkFilesOnLoad = false
+    }
 
     private class FakeCompleter(
         var loaded: Boolean = false,
