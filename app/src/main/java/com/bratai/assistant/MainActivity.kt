@@ -356,7 +356,7 @@ class MainActivity : Activity() {
                     llmEngine.lastLoadError?.let { reason ->
                         status.text = reason
                         chatFeed.add(false, "$reason. Перекачайте мозг в настройках.")
-                        mainScreen.setLines(chatFeed.lines())
+                        mainScreen.setLines(chatFeed.all())
                     }
                 }
                 refreshModelState()
@@ -479,7 +479,7 @@ class MainActivity : Activity() {
         status = TextView(this)
         result = TextView(this)
 
-        mainScreen.setLines(chatFeed.lines())
+        mainScreen.setLines(chatFeed.all())
         mainScreen.setNotThisVisible(false)
 
         setContentView(mainScreen.root)
@@ -564,7 +564,7 @@ class MainActivity : Activity() {
 
         // Лента: реплика пользователя снизу, живой частичный текст гасим.
         chatFeed.add(true, spoken)
-        mainScreen.setLines(chatFeed.lines())
+        mainScreen.setLines(chatFeed.all())
         mainScreen.setLivePartial(null)
         status.text = "Команда распознана"
 
@@ -584,7 +584,7 @@ class MainActivity : Activity() {
 
         // Движок один — Sherpa; ошибка означает, что фраза не распознана.
         chatFeed.add(false, "Не расслышал. Попробуй ещё раз.")
-        mainScreen.setLines(chatFeed.lines())
+        mainScreen.setLines(chatFeed.all())
         mainScreen.setOrb(OrbState.IDLE)
 
     }
@@ -961,12 +961,21 @@ class MainActivity : Activity() {
                     else -> null
                 }
 
+                // Копим ответ модели, чтобы после стриминга показать его в ленте.
+                val streamingReply = StringBuilder()
+
                 val streamStarted = streamTts != null &&
                     llmRouter.canAskAfterLoad(dispatched.command) &&
                     llmRouter.answerStream(
                         dispatched.command,
                         phrase,
                         streamTts,
+                        onSentence = { sentence ->
+                            synchronized(streamingReply) {
+                                if (streamingReply.isNotEmpty()) streamingReply.append(' ')
+                                streamingReply.append(sentence)
+                            }
+                        },
                         onFirstSentenceReady = { ms ->
                             onLog("llm: первое предложение за $ms мс")
                             UiCall.call(this) ui@{
@@ -976,6 +985,19 @@ class MainActivity : Activity() {
                         },
                         onResult = { chars, sentences ->
                             onLog("llm: всего $chars символов, $sentences предложений")
+                            if (sentences > 0) {
+                                // Ответ модели в ленту: до v57 стриминг озвучивался,
+                                // но в чате ничего не появлялось.
+                                UiCall.call(this) ui@{
+                                    if (!isDestroyed) {
+                                        chatFeed.add(
+                                            false,
+                                            streamingReply.toString()
+                                        )
+                                        mainScreen.setLines(chatFeed.all())
+                                    }
+                                }
+                            }
                             if (sentences == 0) {
                                 // Модель не ответила ни одним предложением —
                                 // честный фолбэк, а не тишина.
@@ -1415,7 +1437,7 @@ class MainActivity : Activity() {
         // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
         if (!sherpaModels.isModelReady()) {
             chatFeed.add(false, "Нужна модель распознавания — экран настроек, шестерёнка справа")
-            mainScreen.setLines(chatFeed.lines())
+            mainScreen.setLines(chatFeed.all())
             mainScreen.setOrb(OrbState.IDLE)
             return
         }
@@ -1428,7 +1450,7 @@ class MainActivity : Activity() {
 
             engineLoading = true
             chatFeed.add(false, "Поднимаю движок распознавания...")
-            mainScreen.setLines(chatFeed.lines())
+            mainScreen.setLines(chatFeed.all())
 
             sherpaEngine.loadModelAsync { ready ->
                 UiCall.call(this) ui@{
@@ -1439,7 +1461,7 @@ class MainActivity : Activity() {
                         startListening()
                     } else {
                         chatFeed.add(false, "Движок распознавания не поднялся — экран настроек")
-                        mainScreen.setLines(chatFeed.lines())
+                        mainScreen.setLines(chatFeed.all())
                         mainScreen.setOrb(OrbState.IDLE)
                     }
                 }
@@ -1528,7 +1550,7 @@ class MainActivity : Activity() {
             // Лента: ответ ассистента появляется снизу, старые уезжают в градиент.
             UiCall.call(this) ui@{
                 chatFeed.add(false, text)
-                mainScreen.setLines(chatFeed.lines())
+                mainScreen.setLines(chatFeed.all())
             }
         }
 

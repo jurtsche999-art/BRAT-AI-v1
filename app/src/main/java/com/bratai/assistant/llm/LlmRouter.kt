@@ -136,6 +136,7 @@ class LlmRouter(
         phrase: String,
         tts: TtsEngine,
         onFirstSentenceReady: ((Long) -> Unit)? = null,
+        onSentence: ((String) -> Unit)? = null,
         onResult: ((Int, Int) -> Unit)? = null // (totalChars, sentenceCount); 0 предложений — неудача
     ): Boolean {
 
@@ -172,6 +173,7 @@ class LlmRouter(
                     }
 
                     runCatching { tts.speak(sentence, queueAdd = true) }
+                    onSentence?.invoke(sentence)
                     totalChars += sentence.length
                     sentenceCount++
                 }

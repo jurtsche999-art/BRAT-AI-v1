@@ -7,7 +7,7 @@ import android.content.Context
 // чтобы после перезапуска приложение не начинало с пустого экрана.
 class ChatFeed(
     private val store: Store,
-    private val capacity: Int = 50
+    private val capacity: Int = 200
 ) {
 
     // Реальное хранилище вынесено в интерфейс: логика тестируется на JVM
@@ -43,10 +43,27 @@ class ChatFeed(
     }
 
     // Последние count реплик, старые — в начале списка.
-    fun lines(count: Int = 3): List<Line> {
+    // Экран рисует окно сам (прокрутка), поэтому отдаём весь буфер.
+    fun all(): List<Line> = items.toList()
+
+    fun lines(count: Int = 3): List<Line> = window(count, offset = 0)
+
+    // Окно ленты со смещением от конца: offset 0 — самые новые реплики.
+    // Прокрутка чата вверх/вниз листает именно это смещение.
+    fun window(count: Int, offset: Int = 0): List<Line> {
+
         if (items.isEmpty()) return emptyList()
-        return items.takeLast(count)
+
+        // Смещение не выводит за пределы: минимум остаётся одна реплика (первая).
+        val maxEnd = items.size
+        val end = (maxEnd - offset.coerceAtLeast(0)).coerceIn(1, maxEnd)
+        val start = (end - count).coerceAtLeast(0)
+
+        return items.subList(start, end).toList()
     }
+
+    // Сколько реплик всего — экран не листает дальше.
+    fun size(): Int = items.size
 
     fun isEmpty(): Boolean = items.isEmpty()
 

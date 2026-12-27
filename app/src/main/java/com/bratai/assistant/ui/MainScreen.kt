@@ -53,7 +53,7 @@ class MainScreen(
         const val RING_STROKE_DP = 3f
         const val GLOW_RADIUS_DP = 100f
         const val GLOW_CORE_DP = 36f
-        const val SHOW_LINES = 3
+        const val SHOW_LINES = 10
 
         // Линия-разделитель: светлый холодный серый палитры C.
         const val DIVIDER_COLOR = 0xFFD6DEE6.toInt()
@@ -354,6 +354,15 @@ class MainScreen(
         private val lines = ArrayList<ChatFeed.Line>()
         private var livePartial: String? = null
 
+        // Прокрутка ленты вверх: на сколько реплик отступили от свежих.
+        // 0 — у кнопки самые новые; растёт при листании вверх.
+        private var scrollOffset = 0
+        private var maxScrollOffset = 0
+
+        // Жест: прокрутка вверх/вниз на одну реплику за порог касания.
+        private var touchStartY = 0f
+        private var scrollAccum = 0f
+
         // Появление новой строки: сдвиг снизу вверх, 200 мс.
         private var slide = 0f
         private var slideAnimator: android.animation.ValueAnimator? = null
@@ -383,12 +392,30 @@ class MainScreen(
 
             val grew = value.size > lines.size
 
+            val wasAtBottom = scrollOffset == 0
+
             lines.clear()
             lines.addAll(value)
 
-            if (grew) startSlide()
+            maxScrollOffset = (lines.size - Metrics.SHOW_LINES).coerceAtLeast(0)
+
+            // Новая реплика: если читали свежие — едем за ними, если листали
+            // историю — остаёмся на месте (не выдёргиваем пользователя).
+            if (wasAtBottom) scrollOffset = 0
+            scrollOffset = scrollOffset.coerceIn(0, maxScrollOffset)
+
+            if (grew && wasAtBottom) startSlide()
 
             invalidate()
+        }
+
+        // Окно для отрисовки: последние SHOW_LINES реплик со смещением прокрутки.
+        private fun visibleLines(): List<ChatFeed.Line> {
+
+            val end = (lines.size - scrollOffset).coerceIn(0, lines.size)
+            val start = (end - Metrics.SHOW_LINES).coerceAtLeast(0)
+
+            return lines.subList(start, end)
         }
 
         fun setLivePartial(value: String?) {
@@ -413,6 +440,44 @@ class MainScreen(
                 }
                 start()
             }
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+
+            when (event.actionMasked) {
+
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    touchStartY = event.y
+                    scrollAccum = 0f
+                    return true
+                }
+
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val delta = event.y - touchStartY
+
+                    // Порог — четверть строки: обычные касания не листают.
+                    val step = dp(20f)
+                    scrollAccum += delta
+                    touchStartY = event.y
+
+                    while (scrollAccum >= step && scrollOffset < maxScrollOffset) {
+                        scrollOffset++
+                        scrollAccum -= step
+                        invalidate()
+                    }
+                    while (scrollAccum <= -step && scrollOffset > 0) {
+                        scrollOffset--
+                        scrollAccum += step
+                        invalidate()
+                    }
+                    return true
+                }
+
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> return true
+            }
+
+            return super.onTouchEvent(event)
         }
 
         override fun onDetachedFromWindow() {
@@ -458,8 +523,8 @@ class MainScreen(
             val bottom = anchorTop - dp(Metrics.LINES_TO_DIVIDER_DP).toFloat()
 
             // Собираем показанные строки: 3 последние + живой частичный текст.
-            val shown = ArrayList<ChatFeed.Line>(lines.size + 1)
-            shown.addAll(lines.takeLast(Metrics.SHOW_LINES))
+            val shown = ArrayList<ChatFeed.Line>(Metrics.SHOW_LINES + 1)
+            shown.addAll(visibleLines())
 
             livePartial?.let { shown.add(ChatFeed.Line(fromUser = true, text = it)) }
 

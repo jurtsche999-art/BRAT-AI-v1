@@ -102,4 +102,31 @@ class ChatFeedTest {
         assertTrue(feed.isEmpty())
         assertTrue(ChatFeed(store).isEmpty())
     }
+
+    @Test
+    fun windowScrollsBackFromNewestReply() {
+
+        val feed = ChatFeed(MemoryStore())
+
+        repeat(15) { index -> feed.add(index % 2 == 0, "реплика $index") }
+
+        // Свежие 3 — в конце.
+        assertEquals(
+            listOf("реплика 12", "реплика 13", "реплика 14"),
+            feed.window(3, offset = 0).map { it.text }
+        )
+
+        // Прокрутка вверх на одну — уезжаем в историю.
+        assertEquals(
+            listOf("реплика 11", "реплика 12", "реплика 13"),
+            feed.window(3, offset = 1).map { it.text }
+        )
+
+        // Десять видимых, сдвиг на 5.
+        assertEquals(10, feed.window(10, offset = 5).size)
+
+        // Дальше начала списка не уходим: окно упирается в первую реплику.
+        assertEquals("реплика 0", feed.window(10, offset = 99).first().text)
+        assertEquals("не листаем за пределы", 15, feed.size())
+    }
 }
