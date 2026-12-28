@@ -1,0 +1,94 @@
+package com.bratai.assistant.kb
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// Форма ответа по kind и решение «идти ли в поиск».
+class AnswerFormatTest {
+
+    @Test
+    fun capitalForm() {
+
+        assertEquals(
+            "Столица Индонезии — Джакарта.",
+            KbFormatter.formatFact("Индонезия", "capital", "Джакарта")
+        )
+    }
+
+    @Test
+    fun currencyForm() {
+
+        assertEquals(
+            "Валюта Швейцарии — швейцарский франк.",
+            KbFormatter.formatFact("Швейцария", "currency", "швейцарский франк")
+        )
+    }
+
+    @Test
+    fun populationIsSpokenAsWords() {
+
+        val text = KbFormatter.formatFact("Москва", "population", "10381222")
+
+        assertTrue(text!!.startsWith("Население Москвы — "))
+        assertTrue("число словами: $text", text.contains("10 миллионов"))
+    }
+
+    @Test
+    fun areaIsSpokenAsWords() {
+
+        val text = KbFormatter.formatFact("Россия", "area", "17098242.0")
+
+        assertEquals("Площадь России — 17 миллионов квадратных километров.", text)
+    }
+
+    @Test
+    fun locationForm() {
+
+        assertEquals(
+            "Экваториальная Гвинея находится в регионе Центральная Африка.",
+            KbFormatter.formatFact("Экваториальная Гвинея", "location", "Центральная Африка")
+        )
+    }
+
+    @Test
+    fun definitionStaysAsIs() {
+
+        val text = KbFormatter.formatFact(
+            "Пушкин", "definition", "Пушкин — русский поэт"
+        )
+
+        assertEquals("Пушкин — русский поэт", text)
+    }
+
+    @Test
+    fun emptyValueGivesNothing() {
+
+        assertNull(KbFormatter.formatFact("Россия", "capital", "  "))
+    }
+
+    @Test
+    fun factualQuestionsGoToSearch() {
+
+        assertTrue(SearchGate.isFactual("кто такой Пушкин"))
+        assertTrue(SearchGate.isFactual("что такое фотосинтез"))
+        assertTrue(SearchGate.isFactual("где находится Казань"))
+        assertTrue(SearchGate.isFactual("в каком году построили Эверест"))
+        assertTrue(SearchGate.isFactual("какая погода завтра"))
+        assertTrue(SearchGate.isFactual("найди рецепт борща"))
+    }
+
+    @Test
+    fun chatAndAdviceStayWithModel() {
+
+        assertFalse("почему — модели", SearchGate.isFactual("почему небо голубое"))
+        assertFalse(SearchGate.isFactual("придумай тост"))
+        assertFalse(SearchGate.isFactual("как приготовить плов"))
+        assertFalse(SearchGate.isFactual("переведи на английский"))
+        assertFalse(SearchGate.isFactual("успокой меня"))
+        assertFalse(SearchGate.isFactual("как дела"))
+        assertFalse(SearchGate.isFactual(""))
+    }
+}

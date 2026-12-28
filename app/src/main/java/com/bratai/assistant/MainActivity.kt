@@ -13,8 +13,11 @@ import android.widget.EditText
 import java.util.Locale
 import com.bratai.assistant.action.Action
 import com.bratai.assistant.action.AppExecutor
-import com.bratai.assistant.kb.KnowledgeBase
 import com.bratai.assistant.kb.Answer
+import com.bratai.assistant.kb.FactsBase
+import com.bratai.assistant.kb.QueryParser
+import com.bratai.assistant.kb.SearchGate
+import com.bratai.assistant.kb.WikiSearch
 import com.bratai.assistant.llm.LlamaEngine
 import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.llm.LlmRouter
@@ -69,8 +72,9 @@ class MainActivity : Activity() {
     private lateinit var llmEngine: LlamaEngine
     private lateinit var llmRouter: LlmRouter
 
-    // База знаний стран и городов (SQLite FTS5), без модели.
-    private var knowledgeBase: KnowledgeBase? = null
+    // База фактов (SQLite) и справка из Википедии — без модели-парсера.
+    private var factsBase: FactsBase? = null
+    private val wikiSearch = WikiSearch { message -> android.util.Log.w("BRAT", message) }
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
@@ -1145,30 +1149,80 @@ class MainActivity : Activity() {
         mainScreen.setNotThisVisible(true)
     }
 
-    // База знаний на FTS5: разбор фразы (2 мс) + поиск (5–15 мс). Модель не участвует.
-    // true — ответ из базы уже озвучен, дальше идти не надо.
+    // База фактов → поиск Википедии → модель. Модель НЕ разбирает вопрос к базе.
+    // true — ответ уже озвучен, дальше идти не надо.
     private fun runKnowledge(phrase: String, logId: Long): Boolean {
 
-        // База — это данные, не модель: работает и без загруженного «мозга».
-        val base = knowledgeBase ?: KnowledgeBase(
+        // 3. Разбор kind + основа — 0,01 с, чистый Kotlin.
+        val parsed = QueryParser.parse(phrase)
+
+        // 4. База фактов — 0,01 с.
+        val base = factsBase ?: FactsBase(
             this,
             onLog = { message -> android.util.Log.w("BRAT", message) }
-        ).also { knowledgeBase = it }
+        ).also { factsBase = it }
 
-        val answer = try {
-            base.answer(phrase)
+        val baseAnswer = try {
+            base.answer(parsed)
         } catch (e: Exception) {
-            onLog("kb: сбой (${e.message})")
+            onLog("facts: сбой (${e.message})")
+            Answer.NotFound
+        }
+
+        if (baseAnswer is Answer.Found) {
+            UiCall.call(this) ui@{
+                understandingLog.update(logId, "facts")
+                status.text = "Ответ из базы"
+                result.text = baseAnswer.text
+                speak(baseAnswer.text)
+                showNotThis(logId)
+            }
+            return true
+        }
+
+        // 5. Поиск — только для фактических вопросов и если есть сеть.
+        if (!SearchGate.isFactual(phrase)) {
+            onLog("wiki: не фактический вопрос — в поиск не иду")
             return false
         }
 
-        if (answer !is Answer.Found) return false
+        // 6. Википедия API → пересказ моделью. Без сети — честный отказ.
+        val text = try {
+            wikiSearch.extract(parsed.entity.ifBlank { phrase })
+        } catch (e: Exception) {
+            onLog("wiki: сбой (${e.message})")
+            null
+        }
+
+        if (text == null) {
+            UiCall.call(this) ui@{
+                status.text = "Ответа нет"
+                speak("Не знаю, нет подключения к сети.")
+                showNotThis(logId)
+            }
+            understandingLog.update(logId, "no-net")
+            return true
+        }
+
+        // Пересказ: короткий ответ как есть, без приписок «подробнее — поиск».
+        val summary = llmEngine.ask(wikiSearch.answerPrompt(phrase, text), maxTokens = LlamaEngine.MAX_TOKENS)
+        val clean = com.bratai.assistant.llm.SystemPrompt.clean(summary)
+
+        if (clean.isBlank() || clean.contains("нет точного ответа", ignoreCase = true)) {
+            UiCall.call(this) ui@{
+                status.text = "В поиске нет точного ответа"
+                speak("В поиске нет точного ответа.")
+                showNotThis(logId)
+            }
+            understandingLog.update(logId, "wiki-none")
+            return true
+        }
 
         UiCall.call(this) ui@{
-            understandingLog.update(logId, "kb")
-            status.text = "Ответ из базы"
-            result.text = answer.text
-            speak(answer.text)
+            understandingLog.update(logId, "wiki")
+            status.text = "Ответ из поиска"
+            result.text = clean
+            speak(clean)
             showNotThis(logId)
         }
 
@@ -1482,8 +1536,7 @@ class MainActivity : Activity() {
 
         // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
         if (!sherpaModels.isModelReady()) {
-            chatFeed.add(false, "Нужна модель распознавания — экран настроек, шестерёнка справа")
-            mainScreen.setLines(chatFeed.all())
+            status.text = "Нужна модель распознавания — экран настроек, шестерёнка справа"
             mainScreen.setOrb(OrbState.IDLE)
             return
         }
@@ -1495,8 +1548,7 @@ class MainActivity : Activity() {
             if (engineLoading) return
 
             engineLoading = true
-            chatFeed.add(false, "Поднимаю движок распознавания...")
-            mainScreen.setLines(chatFeed.all())
+            status.text = "Поднимаю движок распознавания..."
 
             sherpaEngine.loadModelAsync { ready ->
                 UiCall.call(this) ui@{
@@ -1506,8 +1558,7 @@ class MainActivity : Activity() {
                     if (ready) {
                         startListening()
                     } else {
-                        chatFeed.add(false, "Движок распознавания не поднялся — экран настроек")
-                        mainScreen.setLines(chatFeed.all())
+                        status.text = "Движок распознавания не поднялся — экран настроек"
                         mainScreen.setOrb(OrbState.IDLE)
                     }
                 }
@@ -1876,7 +1927,7 @@ class MainActivity : Activity() {
         appIndex.stop()
         // Оба движка общие: освобождает только владелец — здесь. Экраны этого не делают.
         SpeechEngines.release()
-        knowledgeBase?.close()
+        factsBase?.close()
         androidTts.shutdown()
         super.onDestroy()
     }

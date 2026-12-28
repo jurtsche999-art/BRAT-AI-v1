@@ -4,48 +4,59 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 
-// Ответ базы знаний: нашли — готовый текст для озвучки, иначе NotFound.
+// Ответ базы: нашли — готовый текст для озвучки, иначе NotFound.
 sealed class Answer {
     data class Found(val text: String) : Answer()
     object NotFound : Answer()
 }
 
-// Данные одной страны из SQLite.
-data class CountryRow(
-    val name: String,
-    val capital: String?,
-    val population: Long?,
-    val area: Double?,
-    val currency: String?,
-    val iso2: String?
-)
-
-// Чистая сборка ответов: без Android, проверяется на JVM.
-// Форма ответа выбирается по признакам вопроса (QueryTokens.flags).
+// Сборка ответа из значения базы — без модели и без Android.
 object KbFormatter {
 
-    // 267663435 → «267 миллионов», 1392730000 → «1,4 миллиарда».
-    fun human(value: Long): String {
+    // 10381222 → «около 10 миллионов», 17098242 → «17,1 миллиона».
+    fun humanNumber(raw: String): String {
 
-        val (divisor, unit) = when {
-            value >= 1_000_000_000L -> 1_000_000_000.0 to "миллиарда"
-            value >= 1_000_000L -> 1_000_000.0 to "миллионов"
-            value >= 1_000L -> 1_000.0 to "тысяч"
-            else -> 1.0 to ""
+        val value = raw.trim().toDoubleOrNull() ?: return raw.trim()
+
+        val (divisor, forms) = when {
+            value >= 1_000_000_000 -> 1_000_000_000.0 to Triple("миллиард", "миллиарда", "миллиардов")
+            value >= 1_000_000 -> 1_000_000.0 to Triple("миллион", "миллиона", "миллионов")
+            value >= 1_000 -> 1_000.0 to Triple("тысяча", "тысячи", "тысяч")
+            else -> return raw.trim()
         }
-
-        if (unit.isEmpty()) return value.toString()
 
         val scaled = value / divisor
 
-        // Для озвучки хватает целого: «10 миллионов», «1,4 миллиарда»,
-        // «0,7 миллиарда» — дробь только если она < 10 и не ноль.
+        // Крупные числа озвучиваем целыми: «около 10 миллионов», а не «10,4».
+        val rounded = if (scaled >= 10) Math.round(scaled).toDouble() else scaled
+
+        // DecimalFormat: '%' — умножитель на 100, поэтому экранируем как '%'.
         val pattern = if (scaled >= 10 || scaled % 1.0 == 0.0) "#0" else "#0.#"
 
+        val format = DecimalFormat(pattern, DecimalFormatSymbols(Locale("ru"))).apply {
+            // Без этого франк/рубль и проценты не нужны — но и «10» не станет «0,1».
+            multiplier = 1
+        }
 
-        val format = DecimalFormat(pattern, DecimalFormatSymbols(Locale("ru")))
+        return "${format.format(rounded).replace('.', ',')} ${plural(rounded, forms)}"
+    }
 
-        return "${format.format(scaled)} $unit"
+    // Согласование числительного: «10 миллионов», «1,4 миллиарда», «2 миллиона».
+    private fun plural(scaled: Double, forms: Triple<String, String, String>): String {
+
+        val whole = scaled.toLong()
+        val lastTwo = whole % 100
+        val last = whole % 10
+
+        // Дробные («1,4») — форма родительного единственного: «1,4 миллиарда».
+        if (scaled % 1.0 != 0.0) return forms.second
+
+        return when {
+            lastTwo in 11L..14L -> forms.third
+            last == 1L -> forms.first
+            last in 2L..4L -> forms.second
+            else -> forms.third
+        }
     }
 
     // Название в родительном падеже: «Столица Индонезии», «Население Китая».
@@ -56,86 +67,36 @@ object KbFormatter {
         if (value.any { it in "0123456789" }) return value
 
         return when {
-            value.endsWith("ия") -> value.dropLast(1) + "и"       // Индонезия → Индонезии
-            value.endsWith("а") -> value.dropLast(1) + "ы"        // Куба → Кубы
+            value.endsWith("ия") -> value.dropLast(1) + "и"
+            value.endsWith("а") -> value.dropLast(1) + "ы"
             value.endsWith("ь") -> value.dropLast(1) + "и"
-            value.endsWith("й") -> value.dropLast(1) + "я"        // Китай → Китая
+            value.endsWith("й") -> value.dropLast(1) + "я"
             value.endsWith("я") -> value.dropLast(1) + "и"
-            value.endsWith("о") || value.endsWith("е") -> value
-            value.endsWith("ы") -> value
+            value.endsWith("о") || value.endsWith("е") || value.endsWith("ы") -> value
             value.endsWith("у") || value.endsWith("ю") -> value
-            else -> value + "а"                                    // Казахстан → Казахстана
+            else -> value + "а"
         }
     }
 
-    // Ответ про страну по признакам вопроса. Без признака — сводка.
-    fun describe(row: CountryRow, flags: Set<String>): String? {
+    // Ответ по kind: форма выбирается по типу факта.
+    fun formatFact(name: String, kind: String, value: String): String? {
 
-        if (QueryTokens.FLAG_CAPITAL in flags) {
-            val capital = row.capital?.takeIf { it.isNotBlank() } ?: return null
-            val population = row.population?.let { " Население ${human(it)}." } ?: ""
-            return "Столица ${genitive(row.name)} — $capital.$population"
+        val clean = value.trim()
+        if (clean.isEmpty()) return null
+
+        return when (kind) {
+
+            "capital" -> "Столица ${genitive(name)} — $clean."
+
+            "currency" -> "Валюта ${genitive(name)} — $clean."
+
+            "population" -> "Население ${genitive(name)} — ${humanNumber(clean)}."
+
+            "area" -> "Площадь ${genitive(name)} — ${humanNumber(clean)} квадратных километров."
+
+            "location" -> "$name находится в регионе $clean."
+
+            else -> clean
         }
-
-        if (QueryTokens.FLAG_POPULATION in flags) {
-            val population = row.population ?: return null
-            return "Население ${genitive(row.name)} — ${human(population)}."
-        }
-
-        if (QueryTokens.FLAG_AREA in flags) {
-            val area = row.area ?: return null
-            return "Площадь ${genitive(row.name)} — ${human(area.toLong())} квадратных километров."
-        }
-
-        if (QueryTokens.FLAG_CURRENCY in flags) {
-            val currency = row.currency?.takeIf { it.isNotBlank() } ?: return null
-            return "Валюта ${genitive(row.name)} — $currency."
-        }
-
-        // Без признака — сводка по стране (в т.ч. для «где находится Казань».
-        val capital = row.capital?.takeIf { it.isNotBlank() }
-        val population = row.population?.let { " Население ${human(it)}." }
-
-        if (capital == null && population == null) return null
-
-        return buildString {
-            append(row.name)
-            if (capital != null) append(" — столица $capital")
-            append(".")
-            population?.let { append(it) }
-        }
-    }
-
-    // Ответ про город: просят «где» — страна; иначе краткие сведения.
-    fun describeCity(
-        city: String,
-        country: CountryRow?,
-        population: Long?,
-        flags: Set<String>
-    ): String? {
-
-        val where = QueryTokens.FLAG_WHERE in flags || flags.isEmpty()
-
-        if (country != null && (where || QueryTokens.FLAG_CAPITAL in flags)) {
-            return "$city находится в ${genitive(country.name)}. Столица — ${country.capital ?: "—"}."
-        }
-
-        if (QueryTokens.FLAG_POPULATION in flags) {
-            if (population == null) return null
-            return "Население $city — ${human(population)}."
-        }
-
-        if (country != null) {
-            return "$city находится в ${genitive(country.name)}."
-        }
-
-        return city
-    }
-
-    fun countryCities(countryName: String, cities: List<String>): String? {
-
-        if (cities.isEmpty()) return null
-
-        return "В $countryName: ${cities.joinToString(", ")}."
     }
 }

@@ -106,7 +106,8 @@ class NativeLlamaCompleter(
             val parameters = de.kherud.llama.InferenceParameters(prompt)
                 .setNPredict(maxTokens)
                 .setTemperature(0.1f)
-                .setTopP(0.9f)
+                .setTopP(0.85f)
+                .setRepeatPenalty(1.15f)
 
             if (schema != null) {
                 // Грамматика держит ответ в рамках схемы — модель не «уходит» в текст.
@@ -129,8 +130,9 @@ class NativeLlamaCompleter(
         return try {
             val parameters = de.kherud.llama.InferenceParameters(prompt)
                 .setNPredict(maxTokens)
-                .setTemperature(0.3f)
-                .setTopP(0.9f)
+                .setTemperature(0.1f)
+                .setTopP(0.85f)
+                .setRepeatPenalty(1.15f)
 
             current.complete(parameters).trim()
         } catch (e: Throwable) {
@@ -169,8 +171,9 @@ class NativeLlamaCompleter(
         try {
             val parameters = de.kherud.llama.InferenceParameters(prompt)
                 .setNPredict(maxTokens)
-                .setTemperature(0.3f)
-                .setTopP(0.9f)
+                .setTemperature(0.1f)
+                .setTopP(0.85f)
+                .setRepeatPenalty(1.15f)
 
             // generate() отдаёт текст по токенам — на этом держится стриминг в TTS.
             val tokens = current.generate(parameters)
