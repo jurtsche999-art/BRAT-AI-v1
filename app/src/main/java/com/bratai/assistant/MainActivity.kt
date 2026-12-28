@@ -14,7 +14,7 @@ import java.util.Locale
 import com.bratai.assistant.action.Action
 import com.bratai.assistant.action.AppExecutor
 import com.bratai.assistant.kb.KnowledgeBase
-import com.bratai.assistant.kb.KnowledgePipeline
+import com.bratai.assistant.kb.Answer
 import com.bratai.assistant.llm.LlamaEngine
 import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.llm.LlmRouter
@@ -69,9 +69,8 @@ class MainActivity : Activity() {
     private lateinit var llmEngine: LlamaEngine
     private lateinit var llmRouter: LlmRouter
 
-    // Парсер → база знаний → поиск (новый шаг обработки фразы).
-    private lateinit var knowledgePipeline: com.bratai.assistant.kb.KnowledgePipeline
-    private var knowledgeBase: com.bratai.assistant.kb.KnowledgeBase? = null
+    // База знаний стран и городов (SQLite FTS5), без модели.
+    private var knowledgeBase: KnowledgeBase? = null
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
@@ -348,18 +347,7 @@ class MainActivity : Activity() {
         )
         llmRouter.modelPath = llmModels.modelFile().absolutePath
 
-        // База «страны и города» распакуется из assets при первом обращении.
-        knowledgePipeline = com.bratai.assistant.kb.KnowledgePipeline(
-            llmEngine,
-            onLog = { message -> android.util.Log.w("BRAT", message) }
-        )
-
-        knowledgePipeline.knowledgeBaseProvider = {
-            knowledgeBase ?: com.bratai.assistant.kb.KnowledgeBase(
-                this,
-                onLog = { message -> android.util.Log.w("BRAT", message) }
-            ).also { knowledgeBase = it }
-        }
+        // База «страны и города» (FTS5) распакуется из assets при первом запросе.
 
         // Кольцо на кнопке = прогресс загрузки «мозга», в т.ч. когда модель
         // грузит роутер по требованию (первый после паузы вопрос), а не
@@ -958,14 +946,9 @@ class MainActivity : Activity() {
 
             val logId = understandingLog.add(phrase, "Unknown (${type.name})", "LOW")
 
-            // Новый шаг: модель-парсер → база знаний (SQLite) → поиск.
-            // База идёт ДО модели-ответчика: факты не рассказываются «из головы».
-            if (llmRouter.enabled && llmModels.isReady()) {
-
-                val knowledge = runKnowledge(phrase, logId)
-
-                if (knowledge) return
-            }
+            // База знаний FTS5 — ДО модели-ответчика и независимо от неё:
+            // факты берутся из данных, а не «из головы» модели.
+            if (runKnowledge(phrase, logId)) return
 
             // Локальная модель (профиль Full) стоит ВЫШЕ поиска: иначе любой
             // «фактический» вопрос уходит в SearchOffer и до llama не доходит.
@@ -1162,63 +1145,34 @@ class MainActivity : Activity() {
         mainScreen.setNotThisVisible(true)
     }
 
-    // Модель-парсер → база знаний → поиск. true — ответ прозвучал и дальше идти не надо.
+    // База знаний на FTS5: разбор фразы (2 мс) + поиск (5–15 мс). Модель не участвует.
+    // true — ответ из базы уже озвучен, дальше идти не надо.
     private fun runKnowledge(phrase: String, logId: Long): Boolean {
 
-        // Модель нужна загруженной: парсер — это тот же Qwen2.5.
-        if (!llmEngine.isLoaded()) return false
+        // База — это данные, не модель: работает и без загруженного «мозга».
+        val base = knowledgeBase ?: KnowledgeBase(
+            this,
+            onLog = { message -> android.util.Log.w("BRAT", message) }
+        ).also { knowledgeBase = it }
 
-        // Модель только что поднялась (первый вызов после загрузки): она ещё
-        // прогревается, парсер съест поток на 12 с и ответчик не успеет.
-        // Первый вопрос после загрузки отдаём прямо модели-ответчику.
-        val warmNow = System.currentTimeMillis()
-        val justLoaded = warmNow - (llmEngine.loadedAtMs) < 8000L
-        if (justLoaded) {
-            onLog("kb: модель только поднялась — парсер пропускаю")
-            return false
-        }
-
-        // Парсер зовём только для вопросов «что/где/сколько/кто» — на прочих
-        // фразах он тратит секунды, а база всё равно не ответит.
-        val questionType = QuestionClassifier.analyze(phrase)
-        if (questionType != QuestionClassifier.Type.FACTUAL &&
-            !phrase.contains("столиц", ignoreCase = true) &&
-            !phrase.contains("где находит", ignoreCase = true) &&
-            !phrase.contains("сколько", ignoreCase = true)
-        ) {
-            onLog("kb: не фактический вопрос — парсер пропускаю")
-            return false
-        }
-
-        val startedAt = System.currentTimeMillis()
-
-        val outcome = try {
-            knowledgePipeline.handle(phrase)
+        val answer = try {
+            base.answer(phrase)
         } catch (e: Exception) {
-            onLog("kb: сбой конвейера (${e.message})")
+            onLog("kb: сбой (${e.message})")
             return false
         }
 
-        onLog("kb: конвейер за ${System.currentTimeMillis() - startedAt} мс")
+        if (answer !is Answer.Found) return false
 
-        return when (outcome) {
-
-            is KnowledgePipeline.Outcome.Answer -> {
-
-                UiCall.call(this) ui@{
-                    understandingLog.update(logId, "kb-" + outcome.source)
-                    status.text = "Ответ из ${outcome.source}"
-                    result.text = outcome.text
-                    speak(outcome.text)
-                    showNotThis(logId)
-                }
-
-                true
-            }
-
-            KnowledgePipeline.Outcome.Unknown -> false
-            KnowledgePipeline.Outcome.Skip -> false
+        UiCall.call(this) ui@{
+            understandingLog.update(logId, "kb")
+            status.text = "Ответ из базы"
+            result.text = answer.text
+            speak(answer.text)
+            showNotThis(logId)
         }
+
+        return true
     }
 
     // Кнопка «Не то» привязывается к последней записи журнала.

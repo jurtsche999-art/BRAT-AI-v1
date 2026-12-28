@@ -21,7 +21,7 @@ data class CountryRow(
 )
 
 // Чистая сборка ответов: без Android, проверяется на JVM.
-// Модель-парсер даёт запрос и аргумент в именительном падеже, тут — только текст.
+// Форма ответа выбирается по признакам вопроса (QueryTokens.flags).
 object KbFormatter {
 
     // 267663435 → «267 миллионов», 1392730000 → «1,4 миллиарда».
@@ -38,69 +38,99 @@ object KbFormatter {
 
         val scaled = value / divisor
 
-        // Целые миллионы/миллиарды пишем без дробной части: «267 миллионов».
-        val pattern = if (scaled >= 100 || scaled % 1.0 == 0.0) "#0" else "#0.#"
+        // Для озвучки хватает целого: «10 миллионов», «1,4 миллиарда»,
+        // «0,7 миллиарда» — дробь только если она < 10 и не ноль.
+        val pattern = if (scaled >= 10 || scaled % 1.0 == 0.0) "#0" else "#0.#"
+
 
         val format = DecimalFormat(pattern, DecimalFormatSymbols(Locale("ru")))
 
         return "${format.format(scaled)} $unit"
     }
 
-    // Название страны в родительном падеже: «Столица Индонезии», «Население Китая».
-    // База хранит именительный, а фраза для озвучки требует падежа — это чистая
-    // морфология по окончанию слова (без словаря склонений).
+    // Название в родительном падеже: «Столица Индонезии», «Население Китая».
     fun genitive(name: String): String {
 
         val value = name.trim()
         if (value.isEmpty()) return value
-
-        // Не русские имена (США, ОАЭ) не склоняем.
         if (value.any { it in "0123456789" }) return value
 
         return when {
-            value.endsWith("ия") -> value.dropLast(1) + "и"          // Индонезия/Россия → -ии
-            value.endsWith("а") -> value.dropLast(1) + "ы"           // Куба → Кубы
-            value.endsWith("ь") -> value.dropLast(1) + "и"           // ...
-            value.endsWith("й") -> value.dropLast(1) + "я"           // Китай → Китая
+            value.endsWith("ия") -> value.dropLast(1) + "и"       // Индонезия → Индонезии
+            value.endsWith("а") -> value.dropLast(1) + "ы"        // Куба → Кубы
+            value.endsWith("ь") -> value.dropLast(1) + "и"
+            value.endsWith("й") -> value.dropLast(1) + "я"        // Китай → Китая
             value.endsWith("я") -> value.dropLast(1) + "и"
             value.endsWith("о") || value.endsWith("е") -> value
             value.endsWith("ы") -> value
-            value.endsWith("у") || value.endsWith("ю") -> value      // Перу, Чили
-            else -> value + "а"                                       // Казахстан → Казахстана
+            value.endsWith("у") || value.endsWith("ю") -> value
+            else -> value + "а"                                    // Казахстан → Казахстана
         }
     }
 
-    fun capital(row: CountryRow): String? {
+    // Ответ про страну по признакам вопроса. Без признака — сводка.
+    fun describe(row: CountryRow, flags: Set<String>): String? {
 
-        val capital = row.capital?.takeIf { it.isNotBlank() } ?: return null
-        val population = row.population?.let { " Население ${human(it)}." } ?: ""
+        if (QueryTokens.FLAG_CAPITAL in flags) {
+            val capital = row.capital?.takeIf { it.isNotBlank() } ?: return null
+            val population = row.population?.let { " Население ${human(it)}." } ?: ""
+            return "Столица ${genitive(row.name)} — $capital.$population"
+        }
 
-        return "Столица ${genitive(row.name)} — $capital.$population"
+        if (QueryTokens.FLAG_POPULATION in flags) {
+            val population = row.population ?: return null
+            return "Население ${genitive(row.name)} — ${human(population)}."
+        }
+
+        if (QueryTokens.FLAG_AREA in flags) {
+            val area = row.area ?: return null
+            return "Площадь ${genitive(row.name)} — ${human(area.toLong())} квадратных километров."
+        }
+
+        if (QueryTokens.FLAG_CURRENCY in flags) {
+            val currency = row.currency?.takeIf { it.isNotBlank() } ?: return null
+            return "Валюта ${genitive(row.name)} — $currency."
+        }
+
+        // Без признака — сводка по стране (в т.ч. для «где находится Казань».
+        val capital = row.capital?.takeIf { it.isNotBlank() }
+        val population = row.population?.let { " Население ${human(it)}." }
+
+        if (capital == null && population == null) return null
+
+        return buildString {
+            append(row.name)
+            if (capital != null) append(" — столица $capital")
+            append(".")
+            population?.let { append(it) }
+        }
     }
 
-    fun population(row: CountryRow): String? {
+    // Ответ про город: просят «где» — страна; иначе краткие сведения.
+    fun describeCity(
+        city: String,
+        country: CountryRow?,
+        population: Long?,
+        flags: Set<String>
+    ): String? {
 
-        val population = row.population ?: return null
+        val where = QueryTokens.FLAG_WHERE in flags || flags.isEmpty()
 
-        return "Население ${genitive(row.name)} — ${human(population)}."
+        if (country != null && (where || QueryTokens.FLAG_CAPITAL in flags)) {
+            return "$city находится в ${genitive(country.name)}. Столица — ${country.capital ?: "—"}."
+        }
+
+        if (QueryTokens.FLAG_POPULATION in flags) {
+            if (population == null) return null
+            return "Население $city — ${human(population)}."
+        }
+
+        if (country != null) {
+            return "$city находится в ${genitive(country.name)}."
+        }
+
+        return city
     }
-
-    fun area(row: CountryRow): String? {
-
-        val area = row.area ?: return null
-
-        return "Площадь ${genitive(row.name)} — ${human(area.toLong())} квадратных километров."
-    }
-
-    fun currency(row: CountryRow): String? {
-
-        val currency = row.currency?.takeIf { it.isNotBlank() } ?: return null
-
-        return "Валюта ${genitive(row.name)} — $currency."
-    }
-
-    fun cityCountry(cityName: String, country: CountryRow): String =
-        "$cityName находится в ${genitive(country.name)}. Столица — ${country.capital ?: "—"}."
 
     fun countryCities(countryName: String, cities: List<String>): String? {
 

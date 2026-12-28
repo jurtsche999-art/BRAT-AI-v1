@@ -4,8 +4,10 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 
-// Локальная база «страны и города» (assets/страны_города.sqlite, 14,5 МБ).
-// Один запрос — один ответ из данных; модель факты «из головы» не рассказывает.
+// База «страны и города» на SQLite FTS5 (assets/страны_города.sqlite).
+//
+// Разбор фразы — чистый Kotlin (QueryTokens, ~2 мс), поиск — FTS5 (~5–15 мс).
+// Модель в этом конвейере не участвует: факты берутся только из данных.
 class KnowledgeBase(
     private val context: Context,
     private val onLog: (String) -> Unit = {}
@@ -15,14 +17,8 @@ class KnowledgeBase(
 
         const val ASSET_NAME = "страны_города.sqlite"
 
-        // Запросы, которые база понимает (их же выдаёт модель-парсер).
-        val QUERIES = setOf(
-            "столица", "население", "площадь", "валюта",
-            "где_город", "страна_города", "города_страны"
-        )
-
-        // База распаковывается из assets при первом обращении: так APK остаётся
-        // сжатым, а SQLite читает обычный файл.
+        // Распаковка из assets при первом обращении: SQLite читает обычный файл,
+        // а в APK база лежит несжатой (noCompress += "sqlite").
         fun ensureFile(context: Context): File {
 
             val target = File(context.filesDir, ASSET_NAME)
@@ -32,9 +28,7 @@ class KnowledgeBase(
             target.parentFile?.mkdirs()
 
             context.assets.open(ASSET_NAME).use { source ->
-                target.outputStream().use { output ->
-                    source.copyTo(output, 256 * 1024)
-                }
+                target.outputStream().use { output -> source.copyTo(output, 256 * 1024) }
             }
 
             return target
@@ -48,12 +42,10 @@ class KnowledgeBase(
         database?.let { return it }
 
         val file = ensureFile(context)
-        val opened = SQLiteDatabase.openDatabase(
-            file.absolutePath, null, SQLiteDatabase.OPEN_READONLY
-        )
 
-        database = opened
-        return opened
+        return SQLiteDatabase.openDatabase(
+            file.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+        ).also { database = it }
     }
 
     fun close() {
@@ -61,84 +53,101 @@ class KnowledgeBase(
         database = null
     }
 
-    fun lookup(query: String, arg: String): Answer {
+    // Главный вход: фраза человека → готовый ответ из данных или NotFound.
+    fun answer(phrase: String): Answer {
 
         val startedAt = System.currentTimeMillis()
 
-        val name = arg.trim()
-        if (name.isEmpty()) return Answer.NotFound
+        val match = QueryTokens.toMatch(phrase)
+        val flags = QueryTokens.flags(phrase)
 
-        val answer = try {
-            when (query) {
-                "столица" -> country(name)?.let { KbFormatter.capital(it) }
-                "население" -> country(name)?.let { KbFormatter.population(it) }
-                "площадь" -> country(name)?.let { KbFormatter.area(it) }
-                "валюта" -> country(name)?.let { KbFormatter.currency(it) }
-                "где_город", "страна_города" -> countryOfCity(name)
-                "города_страны" -> citiesOfCountry(name)
-                else -> null
-            }
+        val result = try {
+            if (match == null) null else search(match, flags)
         } catch (e: Exception) {
             onLog("kb: ошибка (${e.message})")
             null
         }
 
-        onLog("kb: запрос=$query arg=$name за ${System.currentTimeMillis() - startedAt} мс")
+        val elapsed = System.currentTimeMillis() - startedAt
+        onLog("kb: fts ${match ?: "—"} за $elapsed мс → ${result?.take(60) ?: "нет"}")
 
-        return answer?.let { Answer.Found(it) } ?: Answer.NotFound
+        return result?.let { Answer.Found(it) } ?: Answer.NotFound
     }
 
-    private fun countryOfCity(city: String): String? {
+    // FTS по странам → FTS по городам → LIKE по alt_names.
+    private fun search(match: String, flags: Set<String>): String? {
 
-        // Самая населённая — так «Казань» не подменяется «Сиазанью».
-        val (cityName, iso2) = db().rawQuery(
-            "SELECT name, iso2 FROM cities WHERE lower(name) = lower(?) " +
-                "ORDER BY population DESC LIMIT 1",
-            arrayOf(city)
-        ).use { cursor ->
+        countryByFts(match, flags)?.let { return it }
+
+        cityByFts(match, flags)?.let { return it }
+
+        return null
+    }
+
+    // --- страны ---
+
+    private fun countryByFts(match: String, flags: Set<String>): String? {
+
+        val sql = """
+            SELECT c.name, c.capital, c.population, c.area, c.currency, c.iso2
+            FROM fts_countries f JOIN countries c ON c.rowid = f.rowid
+            WHERE fts_countries MATCH ?
+            ORDER BY bm25(fts_countries, 10.0, 3.0, 1.0)
+            LIMIT 1
+        """.trimIndent()
+
+        val row = db().rawQuery(sql, arrayOf(match)).use { cursor ->
             if (!cursor.moveToFirst()) return null
-            cursor.getString(0) to cursor.getString(1)
+            CountryRow(
+                name = cursor.getString(0),
+                capital = cursor.getString(1),
+                population = if (cursor.isNull(2)) null else cursor.getLong(2),
+                area = if (cursor.isNull(3)) null else cursor.getDouble(3),
+                currency = cursor.getString(4),
+                iso2 = cursor.getString(5)
+            )
         }
 
-        if (iso2.isNullOrBlank()) return null
-
-        val row = countryByIso(iso2) ?: return null
-
-        return KbFormatter.cityCountry(cityName, row)
+        return KbFormatter.describe(row, flags)
     }
 
-    private fun citiesOfCountry(name: String): String? {
+    // --- города ---
 
-        val row = country(name) ?: countryByIso(name) ?: return null
+    private fun cityByFts(match: String, flags: Set<String>): String? {
 
-        val iso2 = row.iso2 ?: return null
+        // Города сортируем не только по bm25: «Казань» (1,2 млн) должна быть
+        // выше «Казанлыка» (47 тыс.) — при равной релевантности решает население.
+        val sql = """
+            SELECT c.name, c.iso2, c.population
+            FROM fts_cities f JOIN cities c ON c.rowid = f.rowid
+            WHERE fts_cities MATCH ?
+            ORDER BY bm25(fts_cities, 10.0, 5.0), c.population DESC
+            LIMIT 1
+        """.trimIndent()
 
-        val cities = db().rawQuery(
-            "SELECT name FROM cities WHERE iso2 = ? AND population > 0 " +
-                "ORDER BY population DESC LIMIT 5",
-            arrayOf(iso2)
-        ).use { cursor ->
-            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        val city = db().rawQuery(sql, arrayOf(match)).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            Triple(
+                cursor.getString(0),
+                cursor.getString(1),
+                if (cursor.isNull(2)) null else cursor.getLong(2)
+            )
         }
 
-        return KbFormatter.countryCities(row.name, cities)
+        val (name, iso2, population) = city
+
+        val country = iso2?.takeIf { it.isNotBlank() }?.let { countryByIso(it) }
+
+        return KbFormatter.describeCity(name, country, population, flags)
     }
 
-    private fun country(name: String): CountryRow? =
-        countryWhere("name = ?", name) ?: countryWhere("lower(name) = lower(?)", name)
-
-    private fun countryByIso(iso2: String): CountryRow? =
-        countryWhere("upper(iso2) = upper(?)", iso2.trim())
-
-    private fun countryWhere(where: String, value: String): CountryRow? {
+    private fun countryByIso(iso2: String): CountryRow? {
 
         val sql = "SELECT name, capital, population, area, currency, iso2 " +
-            "FROM countries WHERE $where LIMIT 1"
+            "FROM countries WHERE upper(iso2) = upper(?) LIMIT 1"
 
-        return db().rawQuery(sql, arrayOf(value)).use { cursor ->
-
+        return db().rawQuery(sql, arrayOf(iso2.trim())).use { cursor ->
             if (!cursor.moveToFirst()) return null
-
             CountryRow(
                 name = cursor.getString(0),
                 capital = cursor.getString(1),

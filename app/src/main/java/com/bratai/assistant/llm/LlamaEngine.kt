@@ -43,9 +43,9 @@ class LlamaEngine(
         // Держать 900 МБ в памяти без дела нельзя.
         const val DEFAULT_IDLE_MS = 60_000L
 
-        // 1–2 предложения обычно укладываются в 30–50 токенов; 64 — с запасом,
-        // чтобы модель успевала сама закрыть реплику и не «уходила» в шаблон.
-        const val MAX_TOKENS = 64
+        // 1–2 предложения для озвучки: 120 токенов достаточно, а короткий ответ
+        // быстрее генерируется (по заданию 28.12.26 — n_predict 120).
+        const val MAX_TOKENS = 120
 
         // Ниже этого размера GGUF — недокачанный файл, не модель (50 МБ).
         const val MIN_MODEL_BYTES = 50L * 1024 * 1024
@@ -75,7 +75,7 @@ class LlamaEngine(
     val isLoading: Boolean get() = loading
 
     // Загрузка модели: долгая (секунды), поэтому отдельным потоком.
-    fun loadAsync(modelPath: String, threads: Int = 4, contextSize: Int = 2048) {
+    fun loadAsync(modelPath: String, threads: Int = 4, contextSize: Int = 1024) {
 
         if (completer.isLoaded() || loading) return
 
