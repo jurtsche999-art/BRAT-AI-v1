@@ -16,6 +16,10 @@ interface LlamaCompleter {
     // onSentence вызывается из того же (фонового) потока, что и completeStream().
     fun completeStream(prompt: String, maxTokens: Int, onSentence: (String) -> Unit): String
 
+    // Ответ строго по JSON-схеме (грамматика llama.cpp): для модели-парсера.
+    // Схема null — обычный свободный ответ.
+    fun completeJson(prompt: String, maxTokens: Int, schema: String?): String = complete(prompt, maxTokens)
+
     fun unload()
 
     // Прогресс загрузки 0..1. Фейки в тестах и нативная llama.cpp процентов не дают —
@@ -91,6 +95,30 @@ class NativeLlamaCompleter(
             onLog("llama не поднялась: ${e.message}")
             model = null
             false
+        }
+    }
+
+    override fun completeJson(prompt: String, maxTokens: Int, schema: String?): String {
+
+        val current = model ?: return ""
+
+        return try {
+            val parameters = de.kherud.llama.InferenceParameters(prompt)
+                .setNPredict(maxTokens)
+                .setTemperature(0.1f)
+                .setTopP(0.9f)
+
+            if (schema != null) {
+                // Грамматика держит ответ в рамках схемы — модель не «уходит» в текст.
+                parameters.setGrammar(
+                    de.kherud.llama.LlamaModel.jsonSchemaToGrammar(schema)
+                )
+            }
+
+            current.complete(parameters).trim()
+        } catch (e: Throwable) {
+            onLog("llama json: ${e.message}")
+            ""
         }
     }
 

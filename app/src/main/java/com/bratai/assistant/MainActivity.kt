@@ -13,6 +13,8 @@ import android.widget.EditText
 import java.util.Locale
 import com.bratai.assistant.action.Action
 import com.bratai.assistant.action.AppExecutor
+import com.bratai.assistant.kb.KnowledgeBase
+import com.bratai.assistant.kb.KnowledgePipeline
 import com.bratai.assistant.llm.LlamaEngine
 import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.llm.LlmRouter
@@ -66,6 +68,10 @@ class MainActivity : Activity() {
     private lateinit var llmModels: LlmModelManager
     private lateinit var llmEngine: LlamaEngine
     private lateinit var llmRouter: LlmRouter
+
+    // Парсер → база знаний → поиск (новый шаг обработки фразы).
+    private lateinit var knowledgePipeline: com.bratai.assistant.kb.KnowledgePipeline
+    private var knowledgeBase: com.bratai.assistant.kb.KnowledgeBase? = null
     private lateinit var voiceRepository: VoiceRepository
     private lateinit var piperTts: PiperTtsEngine
     private lateinit var androidTts: AndroidTtsEngine
@@ -341,6 +347,19 @@ class MainActivity : Activity() {
             onLog = { message -> android.util.Log.w("BRAT", message) }
         )
         llmRouter.modelPath = llmModels.modelFile().absolutePath
+
+        // База «страны и города» распакуется из assets при первом обращении.
+        knowledgePipeline = com.bratai.assistant.kb.KnowledgePipeline(
+            llmEngine,
+            onLog = { message -> android.util.Log.w("BRAT", message) }
+        )
+
+        knowledgePipeline.knowledgeBaseProvider = {
+            knowledgeBase ?: com.bratai.assistant.kb.KnowledgeBase(
+                this,
+                onLog = { message -> android.util.Log.w("BRAT", message) }
+            ).also { knowledgeBase = it }
+        }
 
         // Кольцо на кнопке = прогресс загрузки «мозга», в т.ч. когда модель
         // грузит роутер по требованию (первый после паузы вопрос), а не
@@ -934,6 +953,15 @@ class MainActivity : Activity() {
 
             val logId = understandingLog.add(phrase, "Unknown (${type.name})", "LOW")
 
+            // Новый шаг: модель-парсер → база знаний (SQLite) → поиск.
+            // База идёт ДО модели-ответчика: факты не рассказываются «из головы».
+            if (llmRouter.enabled && llmModels.isReady()) {
+
+                val knowledge = runKnowledge(phrase, logId)
+
+                if (knowledge) return
+            }
+
             // Локальная модель (профиль Full) стоит ВЫШЕ поиска: иначе любой
             // «фактический» вопрос уходит в SearchOffer и до llama не доходит.
             // Поиск — запасной путь, когда модель не ответила (Lite или таймаут).
@@ -1127,6 +1155,43 @@ class MainActivity : Activity() {
 
         currentLogId = logId
         mainScreen.setNotThisVisible(true)
+    }
+
+    // Модель-парсер → база знаний → поиск. true — ответ прозвучал и дальше идти не надо.
+    private fun runKnowledge(phrase: String, logId: Long): Boolean {
+
+        // Модель нужна загруженной: парсер — это тот же Qwen2.5.
+        if (!llmEngine.isLoaded()) return false
+
+        val startedAt = System.currentTimeMillis()
+
+        val outcome = try {
+            knowledgePipeline.handle(phrase)
+        } catch (e: Exception) {
+            onLog("kb: сбой конвейера (${e.message})")
+            return false
+        }
+
+        onLog("kb: конвейер за ${System.currentTimeMillis() - startedAt} мс")
+
+        return when (outcome) {
+
+            is KnowledgePipeline.Outcome.Answer -> {
+
+                UiCall.call(this) ui@{
+                    understandingLog.update(logId, "kb-" + outcome.source)
+                    status.text = "Ответ из ${outcome.source}"
+                    result.text = outcome.text
+                    speak(outcome.text)
+                    showNotThis(logId)
+                }
+
+                true
+            }
+
+            KnowledgePipeline.Outcome.Unknown -> false
+            KnowledgePipeline.Outcome.Skip -> false
+        }
     }
 
     // Кнопка «Не то» привязывается к последней записи журнала.
@@ -1830,6 +1895,7 @@ class MainActivity : Activity() {
         appIndex.stop()
         // Оба движка общие: освобождает только владелец — здесь. Экраны этого не делают.
         SpeechEngines.release()
+        knowledgeBase?.close()
         androidTts.shutdown()
         super.onDestroy()
     }

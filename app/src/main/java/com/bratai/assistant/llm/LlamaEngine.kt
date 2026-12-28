@@ -305,6 +305,48 @@ class LlamaEngine(
         }
     }
 
+    // Короткий ответ по JSON-схеме: модель-парсер (тот же Qwen2.5, что и ответчик).
+    // Таймаут отдельный: парсер должен уложиться в пару секунд, иначе база бесполезна.
+    fun askJson(prompt: String, schema: String?, maxTokens: Int = 96, timeoutMs: Long = 12000L): String {
+
+        if (!completer.isLoaded()) return ""
+        if (busy) return ""
+
+        busy = true
+        generating = true
+        val startedAt = System.currentTimeMillis()
+
+        val task = try {
+            executor.submit(Callable {
+                try {
+                    completer.completeJson(prompt, maxTokens, schema)
+                } finally {
+                    busy = false
+                    generating = false
+                }
+            })
+        } catch (e: Exception) {
+            busy = false
+            generating = false
+            onLog("llama json: ${e.message}")
+            return ""
+        }
+
+        return try {
+            val answer = task.get(timeoutMs, TimeUnit.MILLISECONDS)
+            lastUseAt = System.currentTimeMillis()
+            onLog("llama парсер за ${System.currentTimeMillis() - startedAt} мс: $answer")
+            answer.trim()
+        } catch (e: TimeoutException) {
+            task.cancel(true)
+            onLog("llama парсер не уложился в $timeoutMs мс")
+            ""
+        } catch (e: Exception) {
+            onLog("llama json: ${e.message}")
+            ""
+        }
+    }
+
     // Выгрузка по простою. Возвращает true, если модель действительно выгружена.
     // Выгрузка по простою. Возвращает true, если модель действительно выгружена.
     fun unloadIfIdle(now: Long = System.currentTimeMillis()): Boolean {

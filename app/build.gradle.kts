@@ -38,6 +38,11 @@ android {
         }
     }
 
+    // База знаний — SQLite: сжатая в APK она требует распаковки и висит в памяти.
+    androidResources {
+        noCompress += "sqlite"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
