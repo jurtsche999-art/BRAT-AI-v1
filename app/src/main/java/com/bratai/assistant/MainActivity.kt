@@ -371,6 +371,11 @@ class MainActivity : Activity() {
                 if (loading) {
                     mainScreen.setOrb(OrbState.MODEL_LOADING)
                 } else {
+                    // Загрузка кончилась: кольцо и подпись убираем сразу,
+                    // иначе «Загружаю модель… 95%» висит навсегда.
+                    mainHandler.removeCallbacks(modelStateTick)
+                    mainScreen.setModelLoading(false)
+
                     // Отказ загрузки видно словами, а не только в logcat.
                     llmEngine.lastLoadError?.let { reason ->
                         status.text = reason
@@ -1162,6 +1167,28 @@ class MainActivity : Activity() {
 
         // Модель нужна загруженной: парсер — это тот же Qwen2.5.
         if (!llmEngine.isLoaded()) return false
+
+        // Модель только что поднялась (первый вызов после загрузки): она ещё
+        // прогревается, парсер съест поток на 12 с и ответчик не успеет.
+        // Первый вопрос после загрузки отдаём прямо модели-ответчику.
+        val warmNow = System.currentTimeMillis()
+        val justLoaded = warmNow - (llmEngine.loadedAtMs) < 8000L
+        if (justLoaded) {
+            onLog("kb: модель только поднялась — парсер пропускаю")
+            return false
+        }
+
+        // Парсер зовём только для вопросов «что/где/сколько/кто» — на прочих
+        // фразах он тратит секунды, а база всё равно не ответит.
+        val questionType = QuestionClassifier.analyze(phrase)
+        if (questionType != QuestionClassifier.Type.FACTUAL &&
+            !phrase.contains("столиц", ignoreCase = true) &&
+            !phrase.contains("где находит", ignoreCase = true) &&
+            !phrase.contains("сколько", ignoreCase = true)
+        ) {
+            onLog("kb: не фактический вопрос — парсер пропускаю")
+            return false
+        }
 
         val startedAt = System.currentTimeMillis()
 

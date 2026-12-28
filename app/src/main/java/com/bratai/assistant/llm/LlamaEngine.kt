@@ -125,6 +125,7 @@ class LlamaEngine(
 
                 if (ok) {
                     lastLoadError = null
+                    loadedAtMs = System.currentTimeMillis()
                     lastUseAt = System.currentTimeMillis()
                     onLog("llama загружена за ${System.currentTimeMillis() - startedAt} мс")
                 } else {
@@ -218,6 +219,11 @@ class LlamaEngine(
         }
     }
 
+    // Когда модель поднялась: первый вопрос после загрузки идёт без парсера —
+    // натив ещё прогревается, и любой лишний вызов съедает поток.
+    @Volatile var loadedAtMs: Long = 0L
+        private set
+
     // Прогресс загрузки натива не отдаёт (de.kherud 4.2.0 без колбэка) —
     // считаем по времени от размера файла: ~0,7 с на 1 ГБ, от 2,5 до 12 с.
     // Пока грузится — не выше 0.95: «почти» видно, а полным кольцо становится
@@ -307,7 +313,7 @@ class LlamaEngine(
 
     // Короткий ответ по JSON-схеме: модель-парсер (тот же Qwen2.5, что и ответчик).
     // Таймаут отдельный: парсер должен уложиться в пару секунд, иначе база бесполезна.
-    fun askJson(prompt: String, schema: String?, maxTokens: Int = 96, timeoutMs: Long = 12000L): String {
+    fun askJson(prompt: String, schema: String?, maxTokens: Int = 64, timeoutMs: Long = 6000L): String {
 
         if (!completer.isLoaded()) return ""
         if (busy) return ""
@@ -339,9 +345,13 @@ class LlamaEngine(
             answer.trim()
         } catch (e: TimeoutException) {
             task.cancel(true)
+            // Натив не прерывается: пока он не вернётся, поток занят.
+            // Простой считаем от момента вызова, иначе модель выгрузится под рукой.
+            lastUseAt = System.currentTimeMillis()
             onLog("llama парсер не уложился в $timeoutMs мс")
             ""
         } catch (e: Exception) {
+            lastUseAt = System.currentTimeMillis()
             onLog("llama json: ${e.message}")
             ""
         }
@@ -352,6 +362,8 @@ class LlamaEngine(
     fun unloadIfIdle(now: Long = System.currentTimeMillis()): Boolean {
 
         if (!completer.isLoaded()) return false
+        // Парсер или ответчик ещё в работе — выгружать нельзя.
+        if (busy || generating) return false
         if (lastUseAt == 0L) return false
         if (now - lastUseAt < idleTimeoutMs) return false
 
