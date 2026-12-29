@@ -53,7 +53,8 @@ class MainScreen(
         const val RING_STROKE_DP = 3f
         const val GLOW_RADIUS_DP = 100f
         const val GLOW_CORE_DP = 36f
-        const val SHOW_LINES = 10
+        // Лимита строк больше нет: видно всё, что влезает по высоте экрана.
+        const val SHOW_LINES = Int.MAX_VALUE
 
         // Линия-разделитель: светлый холодный серый палитры C.
         const val DIVIDER_COLOR = 0xFFD6DEE6.toInt()
@@ -369,6 +370,8 @@ class MainScreen(
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
+        private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
         private val textPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = OverlayPalette.TEXT
             textSize = 13.5f * resources.displayMetrics.scaledDensity
@@ -515,15 +518,17 @@ class MainScreen(
 
         private fun drawLines(canvas: Canvas, w: Float, h: Float) {
 
-            // Якорь строк — верх строки управления (внутренний класс видит barRow).
-            val anchorTop = if (divider.height > 0 && divider.top > 0) divider.top else if (barRow.height > 0) barRow.top else 0
+            // Якорь — верх строки управления (кнопка «Не то» + шестерёнка).
+            val anchorTop = if (divider.height > 0 && divider.top > 0) divider.top
+                else if (barRow.height > 0) barRow.top else 0
 
             if (anchorTop <= 0) return
 
             val bottom = anchorTop - dp(Metrics.LINES_TO_DIVIDER_DP).toFloat()
 
-            // Собираем показанные строки: 3 последние + живой частичный текст.
-            val shown = ArrayList<ChatFeed.Line>(Metrics.SHOW_LINES + 1)
+            // Показываем всё, что помещается по высоте, а не «10 строк»:
+            // пузыри растут вверх до самого градиента.
+            val shown = ArrayList<ChatFeed.Line>(lines.size + 1)
             shown.addAll(visibleLines())
 
             livePartial?.let { shown.add(ChatFeed.Line(fromUser = true, text = it)) }
@@ -533,68 +538,81 @@ class MainScreen(
             val fontMetrics = textPaint.fontMetrics
             val lineH = fontMetrics.descent - fontMetrics.ascent
 
-            val x = dp(Metrics.SIDE_PADDING_DP).toFloat()
-            val maxWidth = w - dp(Metrics.SIDE_PADDING_DP) * 2f
+            val outerPadding = dp(Metrics.SIDE_PADDING_DP).toFloat()
+            val bubblePadH = dp(10f).toFloat()
+            val bubblePadV = dp(6f).toFloat()
+            val gap = dp(4f).toFloat()
+            val radius = dp(16f).toFloat()
+
+            // Пузырь не шире 82% экрана, ответ брата чуть шире вопроса.
+            val maxUserWidth = (w - outerPadding * 2) * 0.82f
+            val maxBotWidth = (w - outerPadding * 2) * 0.88f
 
             canvas.save()
-
-            // Строки не заходят на строку управления; выше — решает альфа строки.
             canvas.clipRect(0f, 0f, w, bottom)
 
             var y = bottom - slide
 
-            // Новейшая реплика — снизу, у кнопки; старые — выше.
+            // Новейшая реплика — снизу; старые вверх, пока влезают.
             for (index in shown.indices.reversed()) {
 
                 val line = shown[index]
+                val fromUser = line.fromUser
 
-                val prefix = ChatPrefix.forLine(line.fromUser)
-                val prefixPart = "$prefix: "
+                val limit = if (fromUser) maxUserWidth else maxBotWidth
 
-                // Перенос без обрезки: первая строка начинается после префикса,
-                // продолжения — с левого края. Раньше ellipsize резал длинные
-                // ответы «…» — на экране был огрызок, хотя в озвучке текст целый.
-                // Первая строка — после префикса, продолжения — на всю ширину.
-                val firstWidth = maxWidth - prefixPaint.measureText(prefixPart)
-                val continuation = ChatLineWrapper.wrap(line.text, firstWidth) { textPaint.measureText(it) }
-
-                // Блок реплики рисуем снизу вверх: последняя строка — у кнопки.
-                for (rowIndex in continuation.indices.reversed()) {
-
-                    val row = continuation[rowIndex]
-
-                    val baseline = y - fontMetrics.descent
-
-                    val centerY = baseline + fontMetrics.ascent + lineH / 2f
-                    val yNorm = 1f - (centerY / h)
-
-                    y -= lineH + lineSpacing
-
-                    if (!OverlayAlpha.visible(yNorm)) continue
-
-                    val alpha = OverlayAlpha.alpha(yNorm)
-
-                    textPaint.alpha = (alpha * 255).toInt()
-                    prefixPaint.alpha = (alpha * 220).toInt()
-
-                    if (rowIndex == 0) {
-                        canvas.drawText(prefixPart, x, baseline, prefixPaint)
-                        canvas.drawText(
-                            row,
-                            x + prefixPaint.measureText(prefixPart),
-                            baseline,
-                            textPaint
-                        )
-                    } else {
-                        canvas.drawText(row, x, baseline, textPaint)
-                    }
+                // Перенос по ширине пузыря минус внутренние отступы.
+                val rows = ChatLineWrapper.wrap(line.text, limit - bubblePadH * 2) {
+                    textPaint.measureText(it)
                 }
+
+                // Ширина пузыря = самая длинная строка + отступы.
+                val textWidth = rows.maxOfOrNull { textPaint.measureText(it) } ?: 0f
+                val bubbleWidth = (textWidth + bubblePadH * 2).coerceAtMost(limit)
+                val bubbleHeight = rows.size * lineH + bubblePadV * 2
+
+                val top = y - bubbleHeight
+
+                // Выше градиента — не рисуем вовсе; у верхней кромки — растворяем.
+                if (top < 0f) break
+
+                val centerY = top + bubbleHeight / 2f
+                val yNorm = 1f - (centerY / h)
+
+                if (!OverlayAlpha.visible(yNorm)) {
+                    y = top - gap
+                    continue
+                }
+
+                val alpha = OverlayAlpha.alpha(yNorm)
+
+                // Пузырь: «ты» справа и темнее, «брат» слева и светлее.
+                val left = if (fromUser) w - outerPadding - bubbleWidth else outerPadding
+                val right = left + bubbleWidth
+
+                bubblePaint.color = if (fromUser) BubblePalette.USER else BubblePalette.ASSISTANT
+                bubblePaint.alpha = (alpha * 0.92f * 255).toInt()
+
+                val rect = android.graphics.RectF(left, top, right, top + bubbleHeight)
+                canvas.drawRoundRect(rect, radius, radius, bubblePaint)
+
+                // Текст внутри пузыря.
+                textPaint.alpha = (alpha * 255).toInt()
+
+                var baseline = top + bubblePadV - fontMetrics.ascent
+
+                for (row in rows) {
+                    canvas.drawText(row, left + bubblePadH, baseline, textPaint)
+                    baseline += lineH
+                }
+
+                // Светлая полоска-подсветка у пузырей «брат» — мягкость.
+                y = top - gap
             }
 
             canvas.restore()
 
             textPaint.alpha = 255
-            prefixPaint.alpha = 255
         }
 
         // Разбиение реплики на строки по ширине: первая — после префикса,

@@ -52,6 +52,14 @@ object RingPalette {
     fun dashed(state: OrbState): Boolean = state == OrbState.MODEL_UNLOADED
 }
 
+// Пузыри ленты: «ты» справа и темнее, «брат» слева и светлее.
+// Альфа 0,92 задаётся при рисовании — поверх градиента обоев.
+object BubblePalette {
+    const val USER = 0xFFD3DDE7.toInt()      // холодный серо-голубой, темнее
+    const val ASSISTANT = 0xFFF2F5F8.toInt() // светлый, почти белый
+    const val TEXT = 0xFF1A2129.toInt()
+}
+
 // Палитра C главного экрана: фон оверлея и текст.
 object OverlayPalette {
 

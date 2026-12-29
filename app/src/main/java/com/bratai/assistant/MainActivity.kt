@@ -1150,81 +1150,89 @@ class MainActivity : Activity() {
     }
 
     // База фактов → поиск Википедии → модель. Модель НЕ разбирает вопрос к базе.
-    // true — ответ уже озвучен, дальше идти не надо.
+    // Сеть (Википедия, пересказ) — только в фоновом потоке: на главном
+    // Android бросает NetworkOnMainThreadException.
+    // true — запрос забрали (ответ придёт в ленту), дальше идти не надо.
     private fun runKnowledge(phrase: String, logId: Long): Boolean {
 
-        // 3. Разбор kind + основа — 0,01 с, чистый Kotlin.
+        // 3. Разбор kind + основа — 0,01 с, чистый Kotlin (можно на главном).
         val parsed = QueryParser.parse(phrase)
 
-        // 4. База фактов — 0,01 с.
         val base = factsBase ?: FactsBase(
             this,
             onLog = { message -> android.util.Log.w("BRAT", message) }
         ).also { factsBase = it }
 
-        val baseAnswer = try {
-            base.answer(parsed)
-        } catch (e: Exception) {
-            onLog("facts: сбой (${e.message})")
-            Answer.NotFound
-        }
+        // 4. База фактов — 1 мс, но и её держим вне главного потока:
+        // лишние 10 мс на UI ни к чему.
+        Thread({
 
-        if (baseAnswer is Answer.Found) {
+            val baseAnswer = try {
+                base.answer(parsed)
+            } catch (e: Exception) {
+                onLog("facts: сбой (${e.message})")
+                Answer.NotFound
+            }
+
+            if (baseAnswer is Answer.Found) {
+                // Готовая фраза из базы — модель НЕ зовём.
+                UiCall.call(this) ui@{
+                    understandingLog.update(logId, "facts")
+                    status.text = "Ответ из базы"
+                    result.text = baseAnswer.text
+                    speak(baseAnswer.text)
+                    showNotThis(logId)
+                }
+                return@Thread
+            }
+
+            // 5. Поиск — только для фактических вопросов.
+            if (!SearchGate.isFactual(phrase)) {
+                onLog("wiki: не фактический вопрос — в поиск не иду")
+                return@Thread
+            }
+
+            val text = try {
+                wikiSearch.extract(parsed.entity.ifBlank { phrase })
+            } catch (e: Exception) {
+                onLog("wiki: сбой (${e.message})")
+                null
+            }
+
+            if (text == null) {
+                // Нет статьи или сеть не ответила — молчим и отдаём слово модели.
+                onLog("wiki: ответа нет")
+                UiCall.call(this) ui@{
+                    understandingLog.update(logId, "wiki-none")
+                    status.text = "В поиске нет точного ответа"
+                }
+                return@Thread
+            }
+
+            // 6. Пересказ: короткий ответ как есть, без «подробнее — поиск».
+            val summary = llmEngine.ask(
+                wikiSearch.answerPrompt(phrase, text),
+                maxTokens = LlamaEngine.MAX_TOKENS
+            )
+
+            val clean = com.bratai.assistant.llm.SystemPrompt.clean(summary)
+
             UiCall.call(this) ui@{
-                understandingLog.update(logId, "facts")
-                status.text = "Ответ из базы"
-                result.text = baseAnswer.text
-                speak(baseAnswer.text)
+
+                if (clean.isBlank() || clean.contains("нет точного ответа", ignoreCase = true)) {
+                    understandingLog.update(logId, "wiki-none")
+                    status.text = "В поиске нет точного ответа"
+                    return@ui
+                }
+
+                understandingLog.update(logId, "wiki")
+                status.text = "Ответ из поиска"
+                result.text = clean
+                speak(clean)
                 showNotThis(logId)
             }
-            return true
-        }
 
-        // 5. Поиск — только для фактических вопросов и если есть сеть.
-        if (!SearchGate.isFactual(phrase)) {
-            onLog("wiki: не фактический вопрос — в поиск не иду")
-            return false
-        }
-
-        // 6. Википедия API → пересказ моделью. Без сети — честный отказ.
-        val text = try {
-            wikiSearch.extract(parsed.entity.ifBlank { phrase })
-        } catch (e: Exception) {
-            onLog("wiki: сбой (${e.message})")
-            null
-        }
-
-        if (text == null) {
-            UiCall.call(this) ui@{
-                status.text = "Ответа нет"
-                speak("Не знаю, нет подключения к сети.")
-                showNotThis(logId)
-            }
-            understandingLog.update(logId, "no-net")
-            return true
-        }
-
-        // Пересказ: короткий ответ как есть, без приписок «подробнее — поиск».
-        val summary = llmEngine.ask(wikiSearch.answerPrompt(phrase, text), maxTokens = LlamaEngine.MAX_TOKENS)
-        val clean = com.bratai.assistant.llm.SystemPrompt.clean(summary)
-
-        if (clean.isBlank() || clean.contains("нет точного ответа", ignoreCase = true)) {
-            UiCall.call(this) ui@{
-                status.text = "В поиске нет точного ответа"
-                speak("В поиске нет точного ответа.")
-                showNotThis(logId)
-            }
-            understandingLog.update(logId, "wiki-none")
-            return true
-        }
-
-        UiCall.call(this) ui@{
-            understandingLog.update(logId, "wiki")
-            status.text = "Ответ из поиска"
-            result.text = clean
-            speak(clean)
-            showNotThis(logId)
-        }
+        }, "brat-kb").apply { isDaemon = true }.start()
 
         return true
     }
