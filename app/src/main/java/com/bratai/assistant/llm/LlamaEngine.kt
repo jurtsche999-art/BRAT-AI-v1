@@ -69,6 +69,14 @@ class LlamaEngine(
     // Нативный вызов уже идёт (или завис после таймаута) — второй не запускаем.
     @Volatile private var busy = false
 
+    // Когда busy подняли: натив не прерывается, и после таймаута флаг может
+    // висеть минутами («первое предложение за 138393 мс»). Через этот лимит
+    // считаем прошлый вызов мёртвым и работаем дальше.
+    @Volatile private var busySince = 0L
+
+    private fun busyExpired(now: Long = System.currentTimeMillis()): Boolean =
+        busy && busySince > 0 && now - busySince > timeoutMs * 3
+
     fun isLoaded(): Boolean = completer.isLoaded()
 
     // Модель грузится прямо сейчас (для состояния MODEL_LOADING).
@@ -265,10 +273,18 @@ class LlamaEngine(
     fun ask(prompt: String, maxTokens: Int = MAX_TOKENS): String {
 
         if (!completer.isLoaded()) return ""
-        // Прошлый вызов ещё не вернулся из натива (после таймаута) — не копим очередь.
-        if (busy) return ""
+
+        // Прошлый вызов ещё не вернулся из натива (после таймаута) — не копим очередь,
+        // но и не залипаем навсегда: протухший busy снимаем.
+        if (busy) {
+            if (!busyExpired()) return ""
+            onLog("llama: прошлый вызов завис — снимаю флаг")
+            busy = false
+            generating = false
+        }
 
         busy = true
+        busySince = System.currentTimeMillis()
         generating = true
         val startedAt = System.currentTimeMillis()
 
@@ -316,9 +332,16 @@ class LlamaEngine(
     fun askJson(prompt: String, schema: String?, maxTokens: Int = 64, timeoutMs: Long = 6000L): String {
 
         if (!completer.isLoaded()) return ""
-        if (busy) return ""
+
+        if (busy) {
+            if (!busyExpired()) return ""
+            onLog("llama: прошлый вызов завис — снимаю флаг")
+            busy = false
+            generating = false
+        }
 
         busy = true
+        busySince = System.currentTimeMillis()
         generating = true
         val startedAt = System.currentTimeMillis()
 
