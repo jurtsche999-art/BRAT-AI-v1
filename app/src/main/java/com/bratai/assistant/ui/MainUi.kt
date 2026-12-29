@@ -69,11 +69,11 @@ object OverlayPalette {
 }
 
 // Альфа градиентного оверлея. yNorm: 0 у нижней кромки, 1 у верхней.
-// 0..0.33 — плотно (1.0); 0.33..0.50 — затухание 1.0 → 0.0; выше 0.50 — прозрачно.
+// Диалог занимает верхнюю половину экрана: плотно до 0.75, затухание 0.75..0.95.
 object OverlayAlpha {
 
-    const val FADE_START = 0.33f
-    const val FADE_END = 0.50f
+    const val FADE_START = 0.75f
+    const val FADE_END = 0.95f
 
     fun alpha(yNorm: Float): Float {
         val value = (FADE_END - yNorm) / (FADE_END - FADE_START)

@@ -54,7 +54,9 @@ class MainScreen(
         const val GLOW_RADIUS_DP = 100f
         const val GLOW_CORE_DP = 36f
         // Лимита строк больше нет: видно всё, что влезает по высоте экрана.
-        const val SHOW_LINES = Int.MAX_VALUE
+        // Окно ленты — 10 реплик, и прокрутка свайпом идёт по 10 за раз:
+        // одно «листание» = предыдущие/следующие десять сообщений.
+        const val SHOW_LINES = 10
 
         // Линия-разделитель: светлый холодный серый палитры C.
         const val DIVIDER_COLOR = 0xFFD6DEE6.toInt()
@@ -400,6 +402,7 @@ class MainScreen(
             lines.clear()
             lines.addAll(value)
 
+            // Листать можно до начала истории; шаг прокрутки кратен окну.
             maxScrollOffset = (lines.size - Metrics.SHOW_LINES).coerceAtLeast(0)
 
             // Новая реплика: если читали свежие — едем за ними, если листали
@@ -463,15 +466,23 @@ class MainScreen(
                     scrollAccum += delta
                     touchStartY = event.y
 
-                    while (scrollAccum >= step && scrollOffset < maxScrollOffset) {
-                        scrollOffset++
-                        scrollAccum -= step
-                        invalidate()
-                    }
-                    while (scrollAccum <= -step && scrollOffset > 0) {
-                        scrollOffset--
-                        scrollAccum += step
-                        invalidate()
+                    // Один свайп = 10 сообщений; дальше в историю — ещё 10.
+                    val page = Metrics.SHOW_LINES
+
+                    if (scrollAccum >= step) {
+                        val next = (scrollOffset + page).coerceAtMost(maxScrollOffset)
+                        if (next != scrollOffset) {
+                            scrollOffset = next
+                            invalidate()
+                        }
+                        scrollAccum = 0f
+                    } else if (scrollAccum <= -step) {
+                        val next = (scrollOffset - page).coerceAtLeast(0)
+                        if (next != scrollOffset) {
+                            scrollOffset = next
+                            invalidate()
+                        }
+                        scrollAccum = 0f
                     }
                     return true
                 }

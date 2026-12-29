@@ -10,41 +10,38 @@ import org.junit.Test
 class MainUiLogicTest {
 
     @Test
-    fun overlayAlphaIsSolidBelow33Percent() {
+    fun overlayAlphaIsSolidBelow75Percent() {
 
+        // Диалог занимает верхнюю половину: плотно почти до самого верха.
         assertEquals(1f, OverlayAlpha.alpha(0f))
-        assertEquals(1f, OverlayAlpha.alpha(0.20f))
-        assertEquals(1f, OverlayAlpha.alpha(0.33f))
-        assertEquals(1f, OverlayAlpha.alpha(0.10f))
+        assertEquals(1f, OverlayAlpha.alpha(0.50f))
+        assertEquals(1f, OverlayAlpha.alpha(0.75f))
     }
 
     @Test
-    fun overlayAlphaFadesFrom33To50() {
+    fun overlayAlphaFadesFrom75To95() {
 
-        val mid = OverlayAlpha.alpha(0.415f)
+        val mid = OverlayAlpha.alpha(0.85f)
 
         assertTrue(mid > 0.3f && mid < 0.7f)
 
-        // монотонно убывает
-        assertTrue(OverlayAlpha.alpha(0.34f) > OverlayAlpha.alpha(0.42f))
-        assertTrue(OverlayAlpha.alpha(0.42f) > OverlayAlpha.alpha(0.49f))
+        assertTrue(OverlayAlpha.alpha(0.76f) > OverlayAlpha.alpha(0.85f))
+        assertTrue(OverlayAlpha.alpha(0.85f) > OverlayAlpha.alpha(0.94f))
     }
 
     @Test
-    fun overlayAlphaIsZeroAbove50Percent() {
+    fun overlayAlphaIsZeroAbove95Percent() {
 
-        assertEquals(0f, OverlayAlpha.alpha(0.50f))
-        assertEquals(0f, OverlayAlpha.alpha(0.70f))
+        assertEquals(0f, OverlayAlpha.alpha(0.95f))
         assertEquals(0f, OverlayAlpha.alpha(1f))
     }
 
     @Test
-    fun linesAbove50PercentAreNotDrawn() {
+    fun linesAbove95PercentAreNotDrawn() {
 
-        assertFalse(OverlayAlpha.visible(0.50f))
-        assertFalse(OverlayAlpha.visible(0.90f))
-        assertTrue(OverlayAlpha.visible(0.33f))
-        assertTrue(OverlayAlpha.visible(0.49f))
+        assertFalse(OverlayAlpha.visible(0.95f))
+        assertTrue(OverlayAlpha.visible(0.50f))
+        assertTrue(OverlayAlpha.visible(0.94f))
     }
 
     @Test
