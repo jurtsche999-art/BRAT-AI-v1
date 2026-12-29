@@ -31,12 +31,10 @@ class FactsBase(
             val target = File(dir, ASSET_NAME)
             val versionFile = File(dir, "$ASSET_NAME.v")
 
-            val storedVersion: Int? = if (versionFile.isFile) {
-                runCatching { versionFile.readText().trim().toInt() }.getOrNull()
-            } else null
-
-            val fresh = target.isFile && storedVersion == DB_VERSION &&
-                target.length() > 1_000_000 && hasFactsTable(target)
+            // Свежесть — по СОДЕРЖИМОСТИ: v65 записала «.v = 3» для старой базы
+            // (70k без country), и версия вводила в заблуждение.
+            val fresh = target.isFile && target.length() > 1_000_000 &&
+                hasFactsTable(target) && hasCityCountries(target)
 
             if (fresh) return target
 
@@ -49,6 +47,20 @@ class FactsBase(
             versionFile.writeText(DB_VERSION.toString())
 
             return target
+        }
+
+        // Есть ли в базе страны для городов: признак актуальной сборки
+        // (в старой 70k записи kind='country' отсутствовали).
+        private fun hasCityCountries(file: File): Boolean = try {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+                .use { db ->
+                    db.rawQuery(
+                        "SELECT count(*) FROM facts WHERE kind = 'country' LIMIT 1",
+                        null
+                    ).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
+                }
+        } catch (e: Exception) {
+            false
         }
 
         // Есть ли в файле таблица facts (старая база FTS её не имеет).
