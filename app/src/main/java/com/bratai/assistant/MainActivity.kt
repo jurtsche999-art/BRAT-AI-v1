@@ -1188,7 +1188,8 @@ class MainActivity : Activity() {
 
             // 5. Поиск — только для фактических вопросов.
             if (!SearchGate.isFactual(phrase)) {
-                onLog("wiki: не фактический вопрос — в поиск не иду")
+                onLog("wiki: не фактический вопрос — отвечает модель")
+                askModelFallback(phrase, logId)
                 return@Thread
             }
 
@@ -1200,12 +1201,13 @@ class MainActivity : Activity() {
             }
 
             if (text == null) {
-                // Нет статьи или сеть не ответила — молчим и отдаём слово модели.
-                onLog("wiki: ответа нет")
+                // Нет статьи или сеть не ответила — слово отдаём модели-ответчику.
+                onLog("wiki: ответа нет — отвечает модель")
                 UiCall.call(this) ui@{
                     understandingLog.update(logId, "wiki-none")
-                    status.text = "В поиске нет точного ответа"
+                    status.text = "Думаю..."
                 }
+                askModelFallback(phrase, logId)
                 return@Thread
             }
 
@@ -1221,7 +1223,8 @@ class MainActivity : Activity() {
 
                 if (clean.isBlank() || clean.contains("нет точного ответа", ignoreCase = true)) {
                     understandingLog.update(logId, "wiki-none")
-                    status.text = "В поиске нет точного ответа"
+                    status.text = "Думаю..."
+                    askModelFallback(phrase, logId)
                     return@ui
                 }
 
@@ -1234,7 +1237,102 @@ class MainActivity : Activity() {
 
         }, "brat-kb").apply { isDaemon = true }.start()
 
+        // Фразу забрали: ответ (база, поиск или модель) придёт из потока.
         return true
+    }
+
+    // Ответ модели-ответчика — общий фолбэк, когда ни база, ни поиск не справились.
+    // Вызывается и из фонового потока базы: UiCall вернёт нас на главный.
+    private fun askModelFallback(phrase: String, logId: Long) {
+
+        // Метод зовётся и из потока "brat-kb": всё, что трогает экран, — через UiCall.
+        UiCall.call(this) ui@{
+
+            if (!llmRouter.enabled || !llmModels.isReady()) {
+                unknownFallback(phrase)
+                return@ui
+            }
+
+            if (!llmEngine.isLoaded() && llmEngine.isLoading) {
+                mainScreen.setOrb(OrbState.MODEL_LOADING)
+                mainScreen.setModelLoading(true, llmEngine.loadProgress())
+                mainHandler.removeCallbacks(modelStateTick)
+                mainHandler.postDelayed(modelStateTick, MODEL_TICK_MS)
+            } else {
+                mainScreen.setOrb(OrbState.THINKING)
+            }
+
+            startModelAnswer(phrase, logId)
+        }
+    }
+
+    // Сам вызов модели — уже на главном потоке.
+    private fun startModelAnswer(phrase: String, logId: Long) {
+
+        val streamTts: TtsEngine? = when {
+            piperTts.isReady() -> piperTts
+            androidTts.isReady() -> androidTts
+            else -> null
+        }
+
+        if (streamTts != null && llmRouter.canAskAfterLoad(
+                AssistantCommand.Unknown(phrase)
+            )
+        ) {
+            val streamingReply = StringBuilder()
+
+            val started = llmRouter.answerStream(
+                AssistantCommand.Unknown(phrase),
+                phrase,
+                streamTts,
+                onSentence = { sentence ->
+                    synchronized(streamingReply) {
+                        if (streamingReply.isNotEmpty()) streamingReply.append(' ')
+                        streamingReply.append(sentence)
+                    }
+                },
+                onFirstSentenceReady = { ms ->
+                    onLog("llm: первое предложение за $ms мс")
+                    UiCall.call(this) ui@{
+                        status.text = "Говорю (стриминг)"
+                        mainScreen.setOrb(OrbState.SPEAKING)
+                    }
+                },
+                onResult = { chars, sentences ->
+                    onLog("llm: всего $chars символов, $sentences предложений")
+                    if (sentences > 0) {
+                        val reply = streamingReply.toString()
+                        UiCall.call(this) ui@{
+                            chatFeed.add(false, reply)
+                            mainScreen.setLines(chatFeed.all())
+                        }
+                    } else {
+                        UiCall.call(this) ui@{
+                            status.text = "Модель не ответила"
+                            unknownFallback(phrase)
+                        }
+                    }
+                }
+            )
+
+            if (started) {
+                showNotThis(logId)
+                return
+            }
+        }
+
+        llmRouter.answerAsync(AssistantCommand.Unknown(phrase), phrase) { llmAnswer ->
+            UiCall.call(this) ui@{
+                if (llmAnswer != null) {
+                    status.text = "Ответ модели"
+                    result.text = llmAnswer
+                    speak(llmAnswer)
+                    showNotThis(logId)
+                } else {
+                    unknownFallback(phrase)
+                }
+            }
+        }
     }
 
     // Кнопка «Не то» привязывается к последней записи журнала.
