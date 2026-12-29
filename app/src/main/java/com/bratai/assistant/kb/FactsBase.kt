@@ -40,6 +40,8 @@ class FactsBase(
     private var database: SQLiteDatabase? = null
 
     // База не открылась — NotFound, приложение не падает.
+    // @Synchronized: два вопроса подряд могут прийти из разных потоков.
+    @Synchronized
     private fun db(): SQLiteDatabase? {
 
         database?.let { return it }
@@ -54,6 +56,7 @@ class FactsBase(
         }
     }
 
+    @Synchronized
     fun close() {
         runCatching { database?.close() }
         database = null
@@ -85,7 +88,10 @@ class FactsBase(
 
         return try {
             db.rawQuery(
-                "SELECT name, kind, value FROM facts WHERE stem = ? AND kind = ? LIMIT 20",
+                // Лимит намеренно большой: у «санта» 85 записей, и с LIMIT 20
+                // Левенштейн выбирал из произвольной двадцатки. Усечение
+                // отсекалось на нужном городе/стране.
+                "SELECT name, kind, value FROM facts WHERE stem = ? AND kind = ? LIMIT 200",
                 arrayOf(stem, kind)
             ).use { cursor ->
                 buildList {
