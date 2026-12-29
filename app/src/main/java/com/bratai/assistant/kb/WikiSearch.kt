@@ -88,8 +88,21 @@ class WikiSearch(
 
             extract
         } catch (e: Exception) {
-            onLog("wiki: ответ не разобран (${e.message})")
-            return null
+
+            // Страховка: если JSON пришёл битым (обрыв), вытаскиваем extract
+            // грубым разбором — текст статьи важнее строгого формата.
+            onLog("wiki: json битый (" + (e.message ?: "обрыв") + "), беру текстом")
+
+            val raw = body ?: return null
+
+            val match = Regex("\"extract\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(raw)
+
+            if (match == null) {
+                onLog("wiki: ответ не разобран")
+                return null
+            }
+
+            return unescape(match.groupValues[1]).take(MAX_CHARS).trim()
         }
 
         if (text.isBlank()) {
@@ -135,8 +148,10 @@ class WikiSearch(
                     val read = reader.read(buffer)
                     if (read <= 0) break
                     builder.append(buffer, 0, read)
-                    // Дальше 1400 символов всё равно не нужно — не читаем зря.
-                    if (builder.length > MAX_CHARS * 4) break
+                    // JSON нельзя обрывать на произвольном месте: escape-последовательность
+                    // \uXXXX ломается («Unterminated escape sequence»), и разбор падает.
+                    // Читаем до конца ответа, лимит держим по времени, не по символам.
+                    if (builder.length > 2_000_000) break
                 }
             }
 
@@ -150,6 +165,48 @@ class WikiSearch(
             onLog("wiki: сеть (${e.message ?: e.javaClass.simpleName})")
             null
         }
+    }
+
+    // Раскодировать JSON-escape: \u043c → «м», \n → перевод строки.
+    private fun unescape(value: String): String {
+
+        val builder = StringBuilder(value.length)
+
+        var index = 0
+
+        while (index < value.length) {
+
+            val char = value[index]
+
+            if (char != '\\' || index + 1 >= value.length) {
+                builder.append(char)
+                index++
+                continue
+            }
+
+            when (val next = value[index + 1]) {
+                'u' -> {
+                    if (index + 6 <= value.length) {
+                        val code = value.substring(index + 2, index + 6).toIntOrNull(16)
+                        if (code != null) {
+                            builder.append(code.toChar())
+                            index += 6
+                            continue
+                        }
+                    }
+                    builder.append(next)
+                    index += 2
+                }
+                'n' -> { builder.append(' '); index += 2 }
+                'r' -> { builder.append(' '); index += 2 }
+                't' -> { builder.append(' '); index += 2 }
+                '"' -> { builder.append('"'); index += 2 }
+                '\\' -> { builder.append('\\'); index += 2 }
+                else -> { builder.append(next); index += 2 }
+            }
+        }
+
+        return builder.toString()
     }
 
     // Промпт пересказа: модель только пересказывает найденное.

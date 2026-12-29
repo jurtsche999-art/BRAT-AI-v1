@@ -17,13 +17,28 @@ class FactsBase(
 
         const val ASSET_NAME = "страны_города.sqlite"
 
-        // База кладётся в files/knowledge при первом запуске.
+        // Версия базы: новая сборка с другим набором таблиц должна заменить старую
+        // распакованную копию в files/knowledge.
+        const val DB_VERSION = 3
+
+        // База кладётся в files/knowledge при первом запуске и перезаписывается,
+        // если версия сменилась или в файле нет таблицы facts.
+        // Раньше проверялся только размер — старая база без facts (16,9 МБ)
+        // навсегда оставалась в приложении, и ответы были «нет».
         fun ensureFile(context: Context): File {
 
             val dir = File(context.filesDir, "knowledge")
             val target = File(dir, ASSET_NAME)
+            val versionFile = File(dir, "$ASSET_NAME.v")
 
-            if (target.isFile && target.length() > 1_000_000) return target
+            val storedVersion: Int? = if (versionFile.isFile) {
+                runCatching { versionFile.readText().trim().toInt() }.getOrNull()
+            } else null
+
+            val fresh = target.isFile && storedVersion == DB_VERSION &&
+                target.length() > 1_000_000 && hasFactsTable(target)
+
+            if (fresh) return target
 
             dir.mkdirs()
 
@@ -31,7 +46,22 @@ class FactsBase(
                 target.outputStream().use { output -> source.copyTo(output, 256 * 1024) }
             }
 
+            versionFile.writeText(DB_VERSION.toString())
+
             return target
+        }
+
+        // Есть ли в файле таблица facts (старая база FTS её не имеет).
+        private fun hasFactsTable(file: File): Boolean = try {
+            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+                .use { db ->
+                    db.rawQuery(
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='facts'",
+                        null
+                    ).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
+                }
+        } catch (e: Exception) {
+            false
         }
     }
 

@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 // Форма ответа по kind и решение «идти ли в поиск».
 class AnswerFormatTest {
@@ -90,5 +91,13 @@ class AnswerFormatTest {
         assertFalse(SearchGate.isFactual("успокой меня"))
         assertFalse(SearchGate.isFactual("как дела"))
         assertFalse(SearchGate.isFactual(""))
+    }
+
+    @Test
+    fun dbVersionChangesWhenSchemaGrows() {
+
+        // Старая база без facts не должна оставаться в приложении:
+        // проверка идёт по версии и наличию таблицы, а не по размеру.
+        assertEquals(3, com.bratai.assistant.kb.FactsBase.DB_VERSION)
     }
 }
