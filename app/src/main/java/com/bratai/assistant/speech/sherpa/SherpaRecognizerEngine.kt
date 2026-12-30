@@ -11,6 +11,10 @@ import com.k2fsa.sherpa.onnx.EndpointConfig
 import com.k2fsa.sherpa.onnx.EndpointRule
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig
+import com.k2fsa.sherpa.onnx.OnlineZipformer2CtcModelConfig
+import com.k2fsa.sherpa.onnx.OnlineNeMoCtcModelConfig
+import com.k2fsa.sherpa.onnx.OnlineToneCtcModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
@@ -61,11 +65,18 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
     override fun isAvailable(): Boolean {
 
         val dir = modelDir
+        val tokens = File(dir, "tokens.txt").isFile
 
-        return File(dir, "encoder.onnx").isFile &&
+        if (!tokens) return false
+
+        // zipformer (три файла) или одиночный onnx (T-one/GigaAM).
+        val transducer = File(dir, "encoder.onnx").isFile &&
             File(dir, "decoder.onnx").isFile &&
-            File(dir, "joiner.onnx").isFile &&
-            File(dir, "tokens.txt").isFile
+            File(dir, "joiner.onnx").isFile
+
+        if (transducer) return true
+
+        return ModelZip.singleOnnx(dir) != null
     }
 
     // Движок уже поднят (можно слушать без ожидания).
@@ -89,6 +100,50 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         // (bpe_vocab.txt, сгенерирован из bpe.model) и копируется в кэш.
         val bpeVocab = bpeVocabFile()
         val useHotwords = bpeVocab.isFile
+
+        // Одиночный onnx (T-one / GigaAM) — не трансдьюсер, а CTC-модель.
+        // Угадываем по имени файла: t-one → tone_ctc, остальное → nemo_ctc.
+        val single = ModelZip.singleOnnx(dir)
+
+        if (single != null && !File(dir, "encoder.onnx").isFile) {
+
+            val isTone = single.name.contains("t-one", ignoreCase = true) ||
+                single.name.contains("tone", ignoreCase = true)
+
+            val modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(),
+                paraformer = OnlineParaformerModelConfig(),
+                zipformer2Ctc = OnlineZipformer2CtcModelConfig(),
+                neMoCtc = if (isTone) OnlineNeMoCtcModelConfig()
+                    else OnlineNeMoCtcModelConfig(model = single.absolutePath),
+                toneCtc = if (isTone) OnlineToneCtcModelConfig(model = single.absolutePath)
+                    else OnlineToneCtcModelConfig(),
+                tokens = File(dir, "tokens.txt").absolutePath,
+                numThreads = 2,
+                modelType = if (isTone) "tone_ctc" else "nemo_ctc"
+            )
+
+            recognizer = try {
+                OnlineRecognizer(
+                    config = OnlineRecognizerConfig(
+                        featConfig = FeatureConfig(SAMPLE_RATE, 80, 0.0f),
+                        modelConfig = modelConfig,
+                        endpointConfig = endpointConfig(),
+                        enableEndpoint = true,
+                        decodingMethod = "greedy_search"
+                    )
+                )
+            } catch (e: Throwable) {
+                android.util.Log.w("BRAT", "Модель не подошла: ${e.message}")
+                null
+            }
+
+            if (recognizer == null) {
+                android.util.Log.w("BRAT", "Модель не подошла: ${single.name} не открылась")
+            }
+
+            return recognizer != null
+        }
 
         val modelConfig = OnlineModelConfig(
             transducer = OnlineTransducerModelConfig(

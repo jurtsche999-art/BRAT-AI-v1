@@ -349,8 +349,9 @@ class SettingsScreen : Activity() {
 
         body.addView(
             hint(
-                "Sherpa-ONNX zipformer-small-ru, 5 файлов ~95 МБ. «Скачать» тянет их с сервера, " +
-                    "«Выбрать» берёт папку с телефона."
+                "«Скачать» — zipformer-small-ru (~95 МБ) с сервера. «Выбрать» — один zip: " +
+                    "encoder/decoder/joiner + tokens.txt, или один .onnx + tokens.txt " +
+                    "(t-one, gigaam) — формат определяется по содержимому."
             )
         )
     }
@@ -892,12 +893,20 @@ class SettingsScreen : Activity() {
         )
     }
 
+    // Один .zip: формат (zipformer / t-one / gigaam) определяется по содержимому.
     private fun pickModelFile() {
 
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            // Некоторые файловые менеджеры отдают zip как octet-stream.
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                "application/zip", "application/x-zip-compressed", "application/octet-stream"
+            ))
+        }
 
         startActivityForResult(
-            Intent.createChooser(intent, "Выбери папку с файлами модели"),
+            Intent.createChooser(intent, "Выбери zip с моделью"),
             REQUEST_PICK_MODEL
         )
     }
@@ -937,13 +946,20 @@ class SettingsScreen : Activity() {
             return
         }
 
-        statusView.text = "Копирую файлы модели..."
+        val uri = data.data!!
 
-        modelManager.importFromTree(data.data!!) { ok, message ->
+        statusView.text = "Устанавливаю модель из zip..."
+
+        modelManager.installFromZip(uri) { ok, message ->
             runOnUiThread {
                 statusView.text = message
                 refreshModelRow()
                 refreshAbout()
+
+                if (ok) {
+                    // Новая модель поднимется при следующем тапе по кнопке.
+                    sherpaEngine?.releaseModel()
+                }
             }
         }
     }

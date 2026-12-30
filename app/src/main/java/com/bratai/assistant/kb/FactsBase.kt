@@ -15,7 +15,7 @@ class FactsBase(
 
     companion object {
 
-        const val ASSET_NAME = "страны_города.sqlite"
+        const val ASSET_NAME = "facts.sqlite"
 
         // Версия базы: номер растёт при каждом обновлении базы в assets.
         // 4 = база 30.12.26 (144 897 фактов, новые kind).

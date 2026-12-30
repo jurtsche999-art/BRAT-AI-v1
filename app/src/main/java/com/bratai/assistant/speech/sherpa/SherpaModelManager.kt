@@ -26,6 +26,7 @@ class SherpaModelManager(private val context: Context) {
         const val DIR_NAME = "zipformer-ru"
         const val ASSET_URLS = "model_urls.json"
         const val HASH_MARKER = "sha256.txt"
+        const val KEY_ACTIVE_DIR = "stt_active_dir"
 
         // Разбор assets/model_urls.json → список файлов STT.
         fun parseModelFiles(json: String): List<ModelFile> {
@@ -82,7 +83,142 @@ class SherpaModelManager(private val context: Context) {
         }
     }
 
-    fun modelDir(): File = File(File(context.filesDir, "models"), DIR_NAME)
+    // Выбранная папка модели: своя из zip или стандартная zipformer-ru.
+    private val settings get() = context.getSharedPreferences("brat_settings", Context.MODE_PRIVATE)
+
+
+
+    fun baseDir(): File = File(context.filesDir, "models")
+
+    fun activeDirName(): String = settings.getString(KEY_ACTIVE_DIR, null)?.takeIf { it.isNotBlank() } ?: DIR_NAME
+
+    fun modelDir(): File = File(baseDir(), activeDirName())
+
+    // Переключение на другую установленную модель (папка внутри models/).
+    fun selectDir(name: String) {
+        settings.edit().putString(KEY_ACTIVE_DIR, name).apply()
+    }
+
+    // Все установленные папки с моделью — для списка «Переключиться».
+    fun installedDirs(): List<String> =
+        baseDir().listFiles { f -> f.isDirectory && isModelDir(f) }
+            ?.map { it.name }?.sorted() ?: emptyList()
+
+    // Совместима ли папка: zipformer (три onnx + tokens) или одиночный onnx + tokens.
+    fun isModelDir(dir: File): Boolean {
+        val names = dir.listFiles()?.filter { it.isFile }?.map { it.name } ?: return false
+        val tokens = names.any { it.equals("tokens.txt", ignoreCase = true) }
+        if (!tokens) return false
+        val onnx = names.filter { it.endsWith(".onnx", ignoreCase = true) }
+        if (onnx.size == 1) return true
+        return names.any { it.equals("encoder.onnx", true) } &&
+            names.any { it.equals("decoder.onnx", true) } &&
+            names.any { it.equals("joiner.onnx", true) }
+    }
+
+    // Установка модели из одного .zip: формат определяется по содержимому.
+    // onDone: true/false + текст для экрана.
+    fun installFromZip(uri: Uri, onDone: (Boolean, String) -> Unit) {
+
+        Thread({
+
+            val temp = File(context.cacheDir, "stt_zip_tmp")
+
+            val result = try {
+
+                temp.deleteRecursively()
+                temp.mkdirs()
+
+                // 1. Список файлов внутри архива (без распаковки).
+                val names = context.contentResolver.openInputStream(uri)?.use { input ->
+                    listZipNames(java.util.zip.ZipInputStream(input))
+                } ?: emptyList()
+
+                if (names.isEmpty()) {
+                    onDone(false, "Архив повреждён")
+                    return@Thread
+                }
+
+                val plan = ModelZip.plan(uri.lastPathSegment ?: "model", names)
+
+                if (!plan.ok) {
+                    onDone(false, plan.error ?: "Формат не понял")
+                    return@Thread
+                }
+
+                // 2. Распаковка только нужных файлов.
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    ModelZip.extract(
+                        java.util.zip.ZipInputStream(input), temp, plan.fileNames
+                    )
+                } ?: run {
+                    onDone(false, "Не смог прочитать архив")
+                    return@Thread
+                }
+
+                // 3. Проверка до переноса в постоянную папку.
+                val missing = plan.fileNames.filter { name ->
+                    !File(temp, name).isFile
+                }
+
+                if (missing.isNotEmpty()) {
+                    onDone(false, "В архиве нет: " + missing.joinToString(", "))
+                    return@Thread
+                }
+
+                // 4. Перенос в files/models/<имя>/
+                val target = File(baseDir(), plan.folderName)
+                target.deleteRecursively()
+                target.mkdirs()
+
+                temp.listFiles()?.forEach { file ->
+                    file.copyTo(File(target, file.name), overwrite = true)
+                }
+
+                if (!isModelDir(target)) {
+                    target.deleteRecursively()
+                    onDone(false, "Модель не подошла: нет всех файлов модели")
+                    return@Thread
+                }
+
+                selectDir(plan.folderName)
+
+                val kindText = when (plan.format) {
+                    ModelZip.Format.ZIPFORMER -> "zipformer"
+                    ModelZip.Format.SINGLE_ONNX -> "t-one/gigaam"
+                    else -> "модель"
+                }
+
+                onDone(true, "Модель $kindText установлена: ${plan.folderName}")
+
+            } catch (e: IllegalStateException) {
+                onDone(false, e.message ?: "Архив повреждён")
+            } catch (e: Exception) {
+                onDone(false, "Не смог установить: " + (e.message ?: e.javaClass.simpleName))
+            } finally {
+                temp.deleteRecursively()
+            }
+
+        }, "brat-stt-zip").start()
+    }
+
+    // Имена файлов внутри zip, рекурсивно (папки не сохраняем — только базовые имена).
+    private fun listZipNames(stream: java.util.zip.ZipInputStream): List<String> {
+
+        val names = ArrayList<String>()
+
+        try {
+            while (true) {
+                val entry = stream.nextEntry ?: break
+                if (!entry.isDirectory) names.add(entry.name)
+            }
+        } catch (e: Exception) {
+            // Битый архив: вернём то, что уже прочитали (оборвётся на проверке формата).
+            return emptyList()
+        }
+
+        return names
+    }
 
     fun files(): List<ModelFile> {
 
@@ -98,10 +234,13 @@ class SherpaModelManager(private val context: Context) {
 
     fun isModelReady(): Boolean {
 
+        // Своя модель из zip: у неё нет списка ожидаемых файлов в model_urls.json.
+        val dir = modelDir()
+        if (activeDirName() != DIR_NAME) return isModelDir(dir)
+
         val expected = files()
         if (expected.isEmpty()) return false
 
-        val dir = modelDir()
         val missing = expected.filter { !verifyFile(File(dir, it.name), it.sizeBytes, "") }
 
         return missing.isEmpty()
