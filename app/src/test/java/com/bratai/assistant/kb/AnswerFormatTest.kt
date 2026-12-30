@@ -116,4 +116,18 @@ class AnswerFormatTest {
         // Короткий текст не трогаем вовсе.
         assertEquals("Джакарта.", SpeechLimit.cut("Джакарта."))
     }
+
+    @Test
+    fun cityListAnswerAndThreshold() {
+
+        assertEquals(
+            "Крупные города Кубы: Гавана, Сантьяго-де-Куба, Камагуэй.",
+            KbFormatter.countryCities("Куба", listOf("Гавана", "Сантьяго-де-Куба", "Камагуэй"))
+        )
+
+        assertEquals(null, KbFormatter.countryCities("Исландия", emptyList()))
+
+        // Порог крупного города — 300 000 жителей.
+        assertEquals(300_000, com.bratai.assistant.kb.FactsBase.MIN_CITY_POPULATION)
+    }
 }

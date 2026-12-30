@@ -129,4 +129,12 @@ object KbFormatter {
             else -> clean
         }
     }
+
+    // «Крупные города Кубы: Гавана, Сантьяго-де-Куба, …»
+    fun countryCities(country: String, cities: List<String>): String? {
+
+        if (cities.isEmpty()) return null
+
+        return "Крупные города ${genitive(country)}: ${cities.joinToString(", ")}."
+    }
 }

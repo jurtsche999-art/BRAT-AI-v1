@@ -25,6 +25,9 @@ class FactsBase(
         // старая копия с тем же country, но меньшим числом строк, не пройдёт.
         const val EXPECTED_FACTS = 144_897
 
+        // Порог «крупного города» для ответа «какие города в …».
+        const val MIN_CITY_POPULATION = 300_000
+
         // База кладётся в files/knowledge при первом запуске и перезаписывается,
         // если версия сменилась или в файле нет таблицы facts.
         // Раньше проверялся только размер — старая база без facts (16,9 МБ)
@@ -126,6 +129,13 @@ class FactsBase(
         // поэтому для общих вопросов проверяем оба вида: сначала рецепт, потом термин.
         val stem = parsed.stemForKind
 
+        // «какие города в Кубе» — отдельный запрос: факты country с value=Куба.
+        if (parsed.kind == "cities") {
+            val text = citiesOfCountry(stem)
+            onLog("facts: города stem=$stem за ${System.currentTimeMillis() - startedAt} мс → ${text?.take(50) ?: "нет"}")
+            return text?.let { Answer.Found(it) } ?: Answer.NotFound
+        }
+
         val rows = when (parsed.kind) {
             "term" -> lookup(stem, "recipe").ifEmpty { lookup(stem, "term") }
             "definition" -> lookup(stem, "definition")
@@ -145,6 +155,50 @@ class FactsBase(
         )
 
         return text?.let { Answer.Found(it) } ?: Answer.NotFound
+    }
+
+    // Города страны — только крупные (от 300 000 жителей): перечислять
+    // 140 посёлков языком бессмысленно. Работает для ЛЮБОЙ страны: страна
+    // берётся из фактов (kind=country), население — из таблицы cities.
+    private fun citiesOfCountry(stem: String): String? {
+
+        val db = db() ?: return null
+
+        // Название страны по стему: любая запись, где value — страна.
+        val country = try {
+            db.rawQuery(
+                "SELECT value FROM facts WHERE stem = ? AND kind = 'country' LIMIT 1",
+                arrayOf(stem)
+            ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (e: Exception) {
+            onLog("facts: страна по стему не найдена (${e.message})")
+            null
+        } ?: return null
+
+        // Привязка по стране (iso2), а не только по имени: иначе в Бразилии
+        // появлялся чилийский «Сантьяго» с населением 4,8 млн.
+        val sql = """
+            SELECT c.name, MAX(c.population) AS pop
+            FROM cities c
+            JOIN countries co ON co.iso2 = c.iso2
+            WHERE co.name = ? AND c.population >= ?
+            GROUP BY c.name
+            ORDER BY pop DESC
+            LIMIT 8
+        """.trimIndent()
+
+        val cities = try {
+            db.rawQuery(sql, arrayOf(country, MIN_CITY_POPULATION.toString())).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+        } catch (e: Exception) {
+            onLog("facts: города не выбрались (${e.message})")
+            emptyList()
+        }
+
+        if (cities.isEmpty()) return null
+
+        return KbFormatter.countryCities(country, cities)
     }
 
     private fun lookup(stem: String, kind: String): List<FactRow> {

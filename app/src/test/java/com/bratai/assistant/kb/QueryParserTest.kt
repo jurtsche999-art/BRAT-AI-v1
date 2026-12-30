@@ -145,4 +145,15 @@ class QueryParserTest {
         assertEquals("term", kind("что такое борщ"))
         assertEquals("term", kind("что такое инфляция"))
     }
+
+    @Test
+    fun cityListQuestionIsRecognised() {
+
+        assertEquals("cities", kind("какие крупные города находятся на кубе"))
+        assertEquals("cities", kind("какие города в России"))
+        assertEquals("cities", kind("города Кубы"))
+
+        // Страна приводится к именительному: «на кубе» → стем «куба».
+        assertEquals("куба", QueryParser.parse("какие крупные города находятся на кубе").stemForKind)
+    }
 }

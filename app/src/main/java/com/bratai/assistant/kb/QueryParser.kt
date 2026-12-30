@@ -100,6 +100,17 @@ object QueryParser {
             setOf("какой", "какая", "в", "каком", "штат", "штате", "провинция", "это")
         ),
 
+        // «какие города в Кубе», «крупные города Кубы» — список городов страны.
+        Rule(
+            "cities",
+            listOf(
+                "какие города", "крупные города", "города страны", "города в",
+                "какие крупные города", "города находятся", "города"
+            ),
+            setOf("какие", "крупные", "города", "город", "в", "во", "на", "находятся",
+                  "находится", "страны", "это", "есть")
+        ),
+
         Rule(
             "currency",
             listOf("валюта", "валютой", "валюту", "деньги", "денежная единица", "какие деньги"),
@@ -158,6 +169,8 @@ object QueryParser {
 
         // Нормализованная форма для единиц: «миле» → «миля», «метрах» → «метр».
         val stemForKind: String get() = when (kind) {
+            // «на кубе» → «куба»: база хранит именительный падеж.
+            "cities" -> QueryParser.stem(QueryParser.toNominative(entity))
             "unit" -> QueryParser.stem(QueryParser.normalizeUnit(entity))
             "emergency" -> QueryParser.stem(QueryParser.normalizeEmergency(entity))
             // Планеты ищутся по имени, а не по слову «какая».
@@ -241,6 +254,27 @@ object QueryParser {
             value.contains("пожар") -> "пожарная охрана"
             value.contains("полиц") -> "полиция"
             value.contains("экстрен") || value.contains("единый") -> "112"
+            else -> value
+        }
+    }
+
+    // Простое приведение к именительному для названий стран/городов:
+    // покрывает типичные падежные окончания, остальное оставляем как есть.
+    fun toNominative(entity: String): String {
+
+        val value = entity.trim().lowercase()
+        if (value.isEmpty()) return value
+
+        return when {
+            value.endsWith("ии") -> value.dropLast(1)          // Индии → Индия
+            value.endsWith("ия") -> value
+            value.endsWith("е") -> value.dropLast(1) + "а"     // Кубе → Куба
+            value.endsWith("ы") -> value.dropLast(1)           // Кубы → Куба
+            value.endsWith("у") -> value.dropLast(1) + "а"
+            value.endsWith("ой") -> value.dropLast(2) + "а"
+            value.endsWith("ей") -> value.dropLast(2) + "я"
+            value.endsWith("ом") -> value.dropLast(2)          // Китаем → Кита
+            value.endsWith("ах") -> value.dropLast(2) + "а"
             else -> value
         }
     }
