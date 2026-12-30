@@ -102,7 +102,15 @@ class WikiSearch(
                 return null
             }
 
-            return unescape(match.groupValues[1]).take(MAX_CHARS).trim()
+            val extracted = unescape(match.groupValues[1])
+            val result = extracted.take(MAX_CHARS).trim()
+
+            onLog(
+                "wiki: извлечено ${result.length} символов регуляркой за " +
+                    "${System.currentTimeMillis() - startedAt} мс (статья ${extracted.length})"
+            )
+
+            return result
         }
 
         if (text.isBlank()) {
@@ -110,9 +118,14 @@ class WikiSearch(
             return null
         }
 
-        onLog("wiki: $query за ${System.currentTimeMillis() - startedAt} мс, ${text.length} символов")
+        val result = text.take(MAX_CHARS).trim()
 
-        return text.take(MAX_CHARS).trim()
+        onLog(
+            "wiki: извлечено ${result.length} символов за " +
+                "${System.currentTimeMillis() - startedAt} мс (статья ${text.length})"
+        )
+
+        return result
     }
 
     private fun fetch(url: String, startedAt: Long): String? = fetchRaw(url, startedAt)
@@ -148,10 +161,9 @@ class WikiSearch(
                     val read = reader.read(buffer)
                     if (read <= 0) break
                     builder.append(buffer, 0, read)
-                    // JSON нельзя обрывать на произвольном месте: escape-последовательность
-                    // \uXXXX ломается («Unterminated escape sequence»), и разбор падает.
-                    // Читаем до конца ответа, лимит держим по времени, не по символам.
-                    if (builder.length > 2_000_000) break
+                    // Читаем поток ДО КОНЦА: обрыв на произвольном месте разрубает
+                    // \uXXXX и JSON перестаёт разбираться («character 6143»).
+                    // Ограничение — только по времени.
                 }
             }
 

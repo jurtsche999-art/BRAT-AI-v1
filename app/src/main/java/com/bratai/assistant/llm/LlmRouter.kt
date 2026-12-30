@@ -21,24 +21,44 @@ class LlmRouter(
         const val MAX_LOAD_ATTEMPTS = 2
         // Таймаут на первое предложение — если за 20 с не пришло ни одного куска, фолбэк
         const val FIRST_SENTENCE_TIMEOUT_MS = 20000L
+
+        // В тестах файла модели нет: проверку размера можно выключить.
+        @Volatile var checkModelSize: Boolean = true
     }
 
     // Сколько раз модель реально вызывалась — для честной статистики (и для тестов).
     var calls: Int = 0
         private set
 
-    // Можно ли вообще спрашивать модель по этой команде.
+    // Единая проверка права на вызов модели: включена, файл на месте и не больше
+    // лимита. Через неё идут ВСЕ вызовы — иначе «модель не включаю» в логе
+    // соседствовало с реальным ответом (v69).
+    fun sizeOk(): Boolean {
+        if (!checkModelSize) return true
+        if (modelPath.isEmpty()) return false
+        val file = java.io.File(modelPath)
+        return file.isFile && file.length() <= LlmModelManager.MAX_LOAD_BYTES
+    }
+
+    // Можно ли вообще спрашивать модель по этой команде (уже загружена).
     fun canAsk(command: AssistantCommand): Boolean =
-        enabled && engine.isLoaded() && command is AssistantCommand.Unknown
+        enabled && sizeOk() && engine.isLoaded() && command is AssistantCommand.Unknown
 
     // Можно ли звать модель, даже если она ещё не поднята (файл на месте — поднимем).
     fun canAskAfterLoad(command: AssistantCommand): Boolean =
-        enabled && command is AssistantCommand.Unknown
+        enabled && sizeOk() && command is AssistantCommand.Unknown
+
+    private fun logRejected(where: String) {
+        onLog("llm: вызов отклонён ($where, canAsk=false)")
+    }
 
     // Ответ модели или null, если спрашивать нельзя/нечего.
     fun answer(command: AssistantCommand, phrase: String): String? {
 
-        if (!canAsk(command)) return null
+        if (!canAsk(command)) {
+            logRejected("answer")
+            return null
+        }
 
         calls++
 
@@ -67,6 +87,7 @@ class LlmRouter(
     ) {
 
         if (!canAskAfterLoad(command)) {
+            logRejected("answerAsync")
             onResult(null)
             return
         }
@@ -140,15 +161,12 @@ class LlmRouter(
         onResult: ((Int, Int) -> Unit)? = null // (totalChars, sentenceCount); 0 предложений — неудача
     ): Boolean {
 
-        if (!canAskAfterLoad(command)) return false
-
-        // Слишком большая модель не включается вовсе: честный отказ вместо
-        // «грузится 7 секунд и молчит» (t-lite 3,5 ГБ отвечала дольше 20 с).
-        val file = java.io.File(modelPath)
-        if (modelPath.isNotEmpty() && file.length() > LlmModelManager.MAX_LOAD_BYTES) {
+        if (!canAskAfterLoad(command)) {
+            val file = java.io.File(modelPath)
             onLogPublic(
-                "llm: модель ${file.name} ${file.length() / 1024 / 1024} МБ больше лимита " +
-                    "${LlmModelManager.MAX_LOAD_BYTES / 1024 / 1024} МБ — не включаю"
+                "llm: вызов отклонён (canAsk=false: " +
+                    "${file.name} ${file.length() / 1024 / 1024} МБ, лимит " +
+                    "${LlmModelManager.MAX_LOAD_BYTES / 1024 / 1024} МБ)"
             )
             return false
         }

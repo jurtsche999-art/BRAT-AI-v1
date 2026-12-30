@@ -96,6 +96,36 @@ object KbFormatter {
 
             "location" -> "$name находится в регионе $clean."
 
+            // Город→страна и страна→город.
+            "country" -> "$name находится в $clean."
+
+            "regional" -> "$name находится в $clean."
+
+            // Новые типы (база 30.12.26).
+            "emergency" -> clean
+
+            "recipe" -> "«$name» — блюдо, рецепт есть в базе."
+
+            "term" -> clean
+
+            "planet" -> "$name — $clean."
+
+            "unit" -> "В $name — $clean."
+
+            "neighbours" -> "Соседи ${genitive(name)}: $clean."
+
+            "languages" -> "Языки ${genitive(name)}: $clean."
+
+            "continent" -> "$name находится на континенте $clean."
+
+            "state" -> "$name — штат/провинция ($clean)."
+
+            "region" -> "$name — регион ($clean)."
+
+            "region_info" -> "$name — $clean."
+
+            "timezone" -> "$name — часовой пояс $clean."
+
             else -> clean
         }
     }

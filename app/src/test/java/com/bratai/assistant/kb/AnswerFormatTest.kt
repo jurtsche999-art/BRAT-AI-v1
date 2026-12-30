@@ -100,4 +100,19 @@ class AnswerFormatTest {
         // проверка идёт по версии и наличию таблицы, а не по размеру.
         assertEquals(3, com.bratai.assistant.kb.FactsBase.DB_VERSION)
     }
+
+    @Test
+    fun speechIsLimitedTo120Chars() {
+
+        val long = "Это длинный ответ брата, который не должен занимать двадцать секунд озвучки. " +
+            "Второе предложение тоже тут есть, и третье, и четвёртое для проверки обрезки."
+
+        val cut = SpeechLimit.cut(long)
+
+        assertTrue("не длиннее 120 символов", cut.length <= SpeechLimit.MAX_CHARS)
+        assertTrue("заканчивается знаком предложения", cut.last() == '.' || cut.last() == '!')
+
+        // Короткий текст не трогаем вовсе.
+        assertEquals("Джакарта.", SpeechLimit.cut("Джакарта."))
+    }
 }

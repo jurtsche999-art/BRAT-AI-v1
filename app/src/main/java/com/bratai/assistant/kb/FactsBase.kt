@@ -90,8 +90,19 @@ class FactsBase(
 
         return try {
             val file = ensureFile(context)
-            SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-                .also { database = it }
+            val opened = SQLiteDatabase.openDatabase(
+                file.absolutePath, null, SQLiteDatabase.OPEN_READONLY
+            )
+
+            val total = runCatching {
+                opened.rawQuery("SELECT count(*) FROM facts", null).use { c ->
+                    if (c.moveToFirst()) c.getInt(0) else -1
+                }
+            }.getOrDefault(-1)
+
+            onLog("facts: база=${file.absolutePath} rows=$total ${file.length()} байт")
+
+            opened.also { database = it }
         } catch (e: Exception) {
             onLog("facts: база не открылась (${e.message})")
             null
@@ -109,7 +120,17 @@ class FactsBase(
 
         val startedAt = System.currentTimeMillis()
 
-        val rows = lookup(parsed.stem, parsed.kind)
+        // «что такое борщ» и «что такое инфляция» разбираются одинаково (term),
+        // поэтому для общих вопросов проверяем оба вида: сначала рецепт, потом термин.
+        val stem = parsed.stemForKind
+
+        val rows = when (parsed.kind) {
+            "term" -> lookup(stem, "recipe").ifEmpty { lookup(stem, "term") }
+            "definition" -> lookup(stem, "definition")
+                .ifEmpty { lookup(stem, "term") }
+                .ifEmpty { lookup(stem, "recipe") }
+            else -> lookup(stem, parsed.kind)
+        }
 
         val chosen = choose(rows, parsed.entity)
 
@@ -128,21 +149,21 @@ class FactsBase(
 
         val db = db() ?: return emptyList()
 
+        val sql = "SELECT name, kind, value FROM facts WHERE stem = ? AND kind = ? LIMIT 200"
+
         return try {
-            db.rawQuery(
-                // Лимит намеренно большой: у «санта» 85 записей, и с LIMIT 20
-                // Левенштейн выбирал из произвольной двадцатки. Усечение
-                // отсекалось на нужном городе/стране.
-                "SELECT name, kind, value FROM facts WHERE stem = ? AND kind = ? LIMIT 200",
-                arrayOf(stem, kind)
-            ).use { cursor ->
-                buildList {
+            db.rawQuery(sql, arrayOf(stem, kind)).use { cursor ->
+                val rows = buildList {
                     while (cursor.moveToNext()) {
                         val value = cursor.getString(2) ?: continue
                         if (value.isBlank()) continue
                         add(FactRow(cursor.getString(0), cursor.getString(1), value))
                     }
                 }
+
+                onLog("facts: SQL=$sql params=($stem,$kind) rows=${rows.size}")
+
+                rows
             }
         } catch (e: Exception) {
             onLog("facts: запрос не удался (${e.message})")
@@ -158,6 +179,9 @@ class FactsBase(
 
         val phrase = entity.trim().lowercase()
 
+        // Одинаковые названия (Москва в России и в США): обе дистанции 0 —
+        // порядок задаёт база, и первая строка это город («Москва | Россия»).
+        // Поэтому при равенстве остаётся первая: minByOrNull стабилен.
         return rows.minByOrNull { row ->
             Levenshtein.distance(phrase, row.name.lowercase())
         }

@@ -19,6 +19,8 @@ class LlmEngineTest {
     fun disableFileChecksForFakes() {
         // Фейки грузят пути-пустышки: проверку заголовка GGUF выключаем.
         LlamaEngine.checkFilesOnLoad = false
+        // Файла модели в тестах нет: проверку размера выключаем.
+        LlmRouter.checkModelSize = false
     }
 
     private class FakeCompleter(

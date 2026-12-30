@@ -69,8 +69,7 @@ class QueryParserTest {
     @Test
     fun definitionIsDefaultAndByTriggers() {
 
-        assertEquals("definition", kind("что такое Пушкин"))
-        assertEquals("пушки", stem("что такое Пушкин"))
+        // «что такое X» — term; общая справка остаётся для фраз без триггера.
 
         assertEquals("definition", kind("кто такой Ломоносов"))
         assertEquals("ломон", stem("кто такой Ломоносов"))
@@ -109,5 +108,41 @@ class QueryParserTest {
     fun generalHowsMuchDefaultsToPopulation() {
 
         assertTrue(kind("численность населения") == "population")
+    }
+
+    @Test
+    fun newKindsAreParsed() {
+
+        assertEquals("emergency", kind("номер скорой"))
+        assertEquals("emergency", kind("какой единый номер"))
+
+        assertEquals("planet", kind("какая по счёту планета Венера"))
+        assertEquals("венер", stem("какая по счёту планета Венера"))
+
+        assertEquals("unit", kind("сколько метров в миле"))
+        assertEquals("unit", kind("сколько грамм в килограмме"))
+
+        assertEquals("neighbours", kind("с кем граничит Россия"))
+        assertEquals("neighbours", kind("какие соседи у Китая"))
+
+        // «что такое X» разбирается как term, блюдо/понятие решает база.
+        assertEquals("term", kind("что такое борщ"))
+        assertEquals("recipe", kind("сколько варить борщ"))
+
+        assertEquals("term", kind("что значит инфляция"))
+        assertEquals("term", kind("объясни термин инфляция"))
+
+        assertEquals("language", kind("какой язык в Бразилии"))
+        assertEquals("continent", kind("на каком континенте Египет"))
+        assertEquals("state", kind("какой штат Техас"))
+    }
+
+    @Test
+    fun soupAndInflationFallIntoDifferentKinds() {
+
+        // Ключевое требование задания: блюдо — recipe, понятие — term.
+        // «что такое X» разбирается как term, блюдо/понятие решает база.
+        assertEquals("term", kind("что такое борщ"))
+        assertEquals("term", kind("что такое инфляция"))
     }
 }

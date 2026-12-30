@@ -17,6 +17,7 @@ import com.bratai.assistant.kb.Answer
 import com.bratai.assistant.kb.FactsBase
 import com.bratai.assistant.kb.QueryParser
 import com.bratai.assistant.kb.SearchGate
+import com.bratai.assistant.kb.SpeechLimit
 import com.bratai.assistant.kb.WikiSearch
 import com.bratai.assistant.llm.LlamaEngine
 import com.bratai.assistant.llm.LlmModelManager
@@ -1757,9 +1758,17 @@ class MainActivity : Activity() {
             }
         }
 
+        // Голосом — не больше 120 символов (≈9 с синтеза). Полный текст остаётся
+        // в пузыре на экране: раньше 293 символа давали 20 с озвучки.
+        val spokenText = SpeechLimit.cut(text)
+
+        if (spokenText != text) {
+            onLog("tts: озвучиваю ${spokenText.length} символов (полный текст ${text.length})")
+        }
+
         val engine: TtsEngine = if (piperTts.isReady()) piperTts else androidTts
 
-        lastSpokenPhrase = text
+        lastSpokenPhrase = spokenText
 
         // Пока говорим — микрофон молчит, иначе услышим сами себя.
         if (listeningActive) {
@@ -1776,10 +1785,10 @@ class MainActivity : Activity() {
 
         if (engine.isReady()) {
             mainScreen.setOrb(OrbState.SPEAKING)
-            engine.speak(text, queueAdd)
+            engine.speak(spokenText, queueAdd)
         } else if (androidTts.isReady()) {
             mainScreen.setOrb(OrbState.SPEAKING)
-            androidTts.speak(text, queueAdd)
+            androidTts.speak(spokenText, queueAdd)
         } else {
             status.text = "Голос недоступен"
             mainScreen.setOrb(OrbState.IDLE)
