@@ -347,6 +347,24 @@ class SettingsScreen : Activity() {
 
         body.addView(importRow)
 
+        // Переключение между установленными моделями (APK-модель и свои из zip).
+        val switchRow = row()
+
+        switchRow.addView(
+            TextView(this).apply {
+                text = "Своя модель"
+                textSize = 14f
+                setTextColor(Theme.TEXT)
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+
+        switchRow.addView(
+            AccentButton(this, "Переключиться").apply { onTap = { onSwitchModel() } }
+        )
+
+        body.addView(switchRow)
+
         body.addView(
             hint(
                 "«Скачать» — zipformer-small-ru (~95 МБ) с сервера. «Выбрать» — один zip: " +
@@ -354,6 +372,34 @@ class SettingsScreen : Activity() {
                     "(t-one, gigaam) — формат определяется по содержимому."
             )
         )
+    }
+
+    // Список установленных моделей: APK-модель + zip-модели.
+    private fun onSwitchModel() {
+
+        val dirs = modelManager.installedDirs()
+
+        if (dirs.isEmpty()) {
+            statusView.text = "Установленных моделей нет"
+            return
+        }
+
+        val active = modelManager.activeDirName()
+
+        val names = dirs.map { dir -> if (dir == active) "$dir ✓" else dir }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Модель распознавания")
+            .setItems(names) { _, index ->
+                val dir = dirs.getOrNull(index) ?: return@setItems
+                modelManager.selectDir(dir)
+                sherpaEngine?.releaseModel()
+                statusView.text = "Модель: $dir"
+                refreshModelRow()
+                refreshAbout()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     // --- 3. Мозг ---
