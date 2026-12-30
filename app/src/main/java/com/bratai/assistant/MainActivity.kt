@@ -316,8 +316,14 @@ class MainActivity : Activity() {
         const val NOTIFICATIONS_PREFS = "brat_notifications"
     }
 
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        handlePhraseIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent?.let { handlePhraseIntent(it) }
 
         // hwui: страховка «экран жив» для всех экранов через ActivityLifecycleCallbacks.
         UiCall.install(application)
@@ -604,6 +610,23 @@ class MainActivity : Activity() {
         mainScreen.setLines(chatFeed.all())
         mainScreen.setOrb(OrbState.IDLE)
 
+    }
+
+    // Внешняя проверка фразы без микрофона: am start -a com.bratai.assistant.PHRASE
+    // -e phrase "какая столица Индонезии". Нужно для тестов на устройстве.
+    private fun handlePhraseIntent(intent: android.content.Intent?) {
+
+        if (intent?.action != "com.bratai.assistant.PHRASE") return
+
+        val phrase = intent.getStringExtra("phrase")?.trim().orEmpty()
+
+        if (phrase.isEmpty()) return
+
+        android.util.Log.w("BRAT", "проверка фразы извне: $phrase")
+
+        mainHandler.postDelayed({
+            onPhraseRecognized(phrase)
+        }, 500)
     }
 
     private fun handlePhrase(phrase: String) {

@@ -34,6 +34,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Проверка фразы извне (adb/Shizuku): am start -a com.bratai.assistant.PHRASE
+                 -e phrase "какая столица Индонезии". Нужно для проверки без микрофона. -->
+            <intent-filter>
+                <action android:name="com.bratai.assistant.PHRASE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
         </activity>
 
         <activity
