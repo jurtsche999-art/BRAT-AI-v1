@@ -997,8 +997,8 @@ class MainActivity : Activity() {
                                 streamingReply.append(sentence)
                             }
                         },
-                        onFirstSentenceReady = { ms ->
-                            onLog("llm: первое предложение за $ms мс")
+                        onFirstSentenceReady = { _ ->
+                            // Лог «первое предложение» уже печатает роутер.
                             UiCall.call(this) ui@{
                                 status.text = "Говорю (стриминг)"
                                 mainScreen.setOrb(OrbState.SPEAKING)
@@ -1223,9 +1223,20 @@ class MainActivity : Activity() {
             UiCall.call(this) ui@{
 
                 if (clean.isBlank() || clean.contains("нет точного ответа", ignoreCase = true)) {
-                    understandingLog.update(logId, "wiki-none")
-                    status.text = "Думаю..."
-                    askModelFallback(phrase, logId)
+                    // Модель не пересказала (таймаут/зависание) — читаем начало статьи
+                    // как есть: лучше факт из Википедии, чем тишина.
+                    val fallback = text.take(220).substringBeforeLast('.').let {
+                        if (it.length > 60) "$it." else text.take(220)
+                    }
+
+                    onLog("wiki: пересказа нет — озвучиваю начало статьи")
+
+                    understandingLog.update(logId, "wiki-raw")
+                    status.text = "Ответ из поиска"
+                    result.text = text.take(400)
+                    speak(fallback)
+                    showNotThis(logId)
+
                     return@ui
                 }
 
@@ -1292,8 +1303,8 @@ class MainActivity : Activity() {
                         streamingReply.append(sentence)
                     }
                 },
-                onFirstSentenceReady = { ms ->
-                    onLog("llm: первое предложение за $ms мс")
+                onFirstSentenceReady = { _ ->
+                    // Лог «первое предложение» уже печатает роутер.
                     UiCall.call(this) ui@{
                         status.text = "Говорю (стриминг)"
                         mainScreen.setOrb(OrbState.SPEAKING)
