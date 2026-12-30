@@ -114,7 +114,7 @@ object QueryParser {
             "cities",
             listOf(
                 "какие города", "крупные города", "города страны", "города в",
-                "какие крупные города", "города находятся", "города"
+                "какие крупные города", "города находятся"
             ),
             setOf("какие", "крупные", "города", "город", "в", "во", "на", "находятся",
                   "находится", "страны", "это", "есть")
@@ -179,7 +179,10 @@ object QueryParser {
         // Нормализованная форма для единиц: «миле» → «миля», «метрах» → «метр».
         val stemForKind: String get() = when (kind) {
             // «на кубе» → «куба»: база хранит именительный падеж.
-            "cities" -> QueryParser.stem(QueryParser.toNominative(entity))
+            "cities", "population", "capital", "area", "currency", "location",
+            "definition", "term", "recipe", "neighbours", "languages", "continent",
+            "country", "state", "region", "region_info", "timezone" ->
+                QueryParser.stem(QueryParser.toNominative(entity))
             "unit" -> QueryParser.stem(QueryParser.normalizeUnit(entity))
             "emergency" -> QueryParser.stem(QueryParser.normalizeEmergency(entity))
             // Планеты ищутся по имени, а не по слову «какая».
@@ -267,23 +270,48 @@ object QueryParser {
         }
     }
 
-    // Простое приведение к именительному для названий стран/городов:
-    // покрывает типичные падежные окончания, остальное оставляем как есть.
+    // Приведение названий к именительному: каждое слово отдельно
+    // («южного судана» → «южный судан», «пензе» → «пенза»).
     fun toNominative(entity: String): String {
 
-        val value = entity.trim().lowercase()
-        if (value.isEmpty()) return value
+        return entity.trim().lowercase().split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { nominativeWord(it) }
+    }
+
+    private fun nominativeWord(value: String): String {
+
+        if (value.length <= 3) return value
 
         return when {
-            value.endsWith("ии") -> value.dropLast(1)          // Индии → Индия
+            value.endsWith("ии") -> value.dropLast(1)                     // Индии → Индия
             value.endsWith("ия") -> value
-            value.endsWith("е") -> value.dropLast(1) + "а"     // Кубе → Куба
-            value.endsWith("ы") -> value.dropLast(1)           // Кубы → Куба
+            // Прилагательные: «южного» → «южный», «восточной» → «восточный».
+            // «южного» → «южный»: отнимаем ровно окончание -ого/-его.
+            value.endsWith("ого") -> value.dropLast(3) + "ый"
+            value.endsWith("его") -> value.dropLast(3) + "ий"
+            value.endsWith("ой") -> value.dropLast(2) + "ый"
+            value.endsWith("ей") -> value.dropLast(2) + "ий"
+            // Слова на -ие/-ия (население, значение, инфляция) не склоняем.
+            value.endsWith("ие") || value.endsWith("ия") -> value
+            // -ке/-ве/-зе/-пе… → -ка/-ва/-за/-па
+            value.endsWith("ке") || value.endsWith("ве") || value.endsWith("зе") ||
+                value.endsWith("пе") || value.endsWith("ге") || value.endsWith("се") ||
+                value.endsWith("де") || value.endsWith("те") || value.endsWith("ме") ||
+                value.endsWith("не") || value.endsWith("ле") || value.endsWith("ре") ||
+                value.endsWith("ше") || value.endsWith("че") || value.endsWith("ще") ||
+                value.endsWith("же") || value.endsWith("це") || value.endsWith("фе") ||
+                value.endsWith("хе") -> value.dropLast(1) + "а"
+            value.endsWith("е") -> value.dropLast(1) + "а"
+            value.endsWith("ы") -> value.dropLast(1)                       // Кубы → Куба
             value.endsWith("у") -> value.dropLast(1) + "а"
-            value.endsWith("ой") -> value.dropLast(2) + "а"
-            value.endsWith("ей") -> value.dropLast(2) + "я"
-            value.endsWith("ом") -> value.dropLast(2)          // Китаем → Кита
+            value.endsWith("ом") -> value.dropLast(2)
             value.endsWith("ах") -> value.dropLast(2) + "а"
+            // «судана» → «судан» (если слово кончается на -ана/-ина/-ова и т.п.
+            // невозможно отличить от именительного «Пенза») — только длинные формы:
+            value.endsWith("ана") || value.endsWith("ина") || value.endsWith("ова") ||
+                value.endsWith("ева") -> value.dropLast(1)
+            value.endsWith("я") -> value.dropLast(1) + "й"
             else -> value
         }
     }
@@ -310,12 +338,27 @@ object QueryParser {
         }
     }
 
-    // Первые 5 букв названия; более короткие слова — целиком.
+    // Слова, которые никогда не бывают объектом поиска: «население города Пенза»
+    // не должно искать стем «город» (он совпадал с «Город им. 6 Октября»).
+    private val GENERIC = setOf(
+        "город", "города", "городе", "городов", "городу", "города",
+        "население", "населения", "населению", "жители", "жителей",
+        "столица", "столицы", "площадь", "валюта", "страна", "страны",
+        "регион", "региона", "штат", "штата", "провинция", "остров",
+        "самый", "самая", "самое", "самые", "большой", "большая",
+        "крупный", "крупная", "крупные", "маленький", "человек", "людей"
+    )
+
+    // Первые 5 букв НАЗНАЧЕНИЯ (не служебного слова); короче — целиком.
     fun stem(entity: String): String {
 
-        val first = entity.split(Regex("\\s+")).firstOrNull { it.isNotBlank() } ?: return ""
+        val words = entity.split(Regex("\\s+")).filter { it.isNotBlank() }
 
-        val clean = first.lowercase(Locale("ru"))
+        // Первое слово, которое не общее: «население города Пенза» → «пенза».
+        val target = words.firstOrNull { it.lowercase(Locale("ru")) !in GENERIC }
+            ?: return ""
+
+        val clean = target.lowercase(Locale("ru"))
 
         return if (clean.length <= 5) clean else clean.take(5)
     }

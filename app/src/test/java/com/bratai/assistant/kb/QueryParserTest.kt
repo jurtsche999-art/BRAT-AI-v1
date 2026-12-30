@@ -151,7 +151,7 @@ class QueryParserTest {
 
         assertEquals("cities", kind("какие крупные города находятся на кубе"))
         assertEquals("cities", kind("какие города в России"))
-        assertEquals("cities", kind("города Кубы"))
+        assertEquals("cities", kind("какие города Кубы"))
 
         // Страна приводится к именительному: «на кубе» → стем «куба».
         assertEquals("куба", QueryParser.parse("какие крупные города находятся на кубе").stemForKind)

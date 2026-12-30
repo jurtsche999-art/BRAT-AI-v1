@@ -68,6 +68,14 @@ object KbFormatter {
 
         return when {
             value.endsWith("ия") -> value.dropLast(1) + "и"
+            // «Мексика» → «Мексики», но «Куба» → «Кубы»: после -к всегда -и.
+            value.endsWith("ка") -> value.dropLast(1) + "и"
+            value.endsWith("га") -> value.dropLast(1) + "и"
+            value.endsWith("ха") -> value.dropLast(1) + "и"
+            value.endsWith("жа") -> value.dropLast(1) + "и"
+            value.endsWith("ша") -> value.dropLast(1) + "и"
+            value.endsWith("ча") -> value.dropLast(1) + "и"
+            value.endsWith("ща") -> value.dropLast(1) + "и"
             value.endsWith("а") -> value.dropLast(1) + "ы"
             value.endsWith("ь") -> value.dropLast(1) + "и"
             value.endsWith("й") -> value.dropLast(1) + "я"

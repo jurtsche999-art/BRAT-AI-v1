@@ -145,7 +145,10 @@ class PiperTtsEngine(
                     tokens = if (configFromAssets) voice.tokensPath else voiceRepository.tokensFile(voice).absolutePath,
                     dataDir = espeakDir.absolutePath
                 ),
-                numThreads = 2,
+                // 2 потока давали 13,5 с синтеза на 115 символов. Берём половину ядер
+                // (минимум 2, максимум 4): синтез в 2–3 раза быстрее.
+                numThreads = (Runtime.getRuntime().availableProcessors() / 2)
+                    .coerceIn(2, 4),
                 provider = "cpu"
             ),
             maxNumSentences = 1,
