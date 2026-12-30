@@ -66,12 +66,22 @@ object QueryParser {
 
         // Блюда и приготовление — раньше общих «что такое».
         Rule(
-            "recipe",
+            "recipe_ingredients",
             listOf(
-                "как приготовить", "как сварить", "сколько варить",
-                "из чего делают", "рецепт"
+                "как приготовить", "как сделать", "как сварить", "как испечь",
+                "как готовить", "что нужно для", "из чего делают", "из чего готовят",
+                "какие ингредиенты", "рецепт"
             ),
-            setOf("как", "что", "такое", "это", "мне", "про", "пожалуйста")
+            setOf("как", "что", "такое", "это", "мне", "про", "пожалуйста",
+                  "нужно", "для", "приготовить", "сделать", "сварить", "испечь",
+                  "готовить", "из", "чего", "делают", "готовят", "какие",
+                  "ингредиенты", "рецепт", "салат")
+        ),
+
+        Rule(
+            "recipe_time",
+            listOf("сколько варить", "сколько готовить", "сколько печь", "сколько жарить"),
+            setOf("сколько", "это", "нужно")
         ),
 
         // Термины и понятия.
@@ -180,6 +190,7 @@ object QueryParser {
         val stemForKind: String get() = when (kind) {
             // «на кубе» → «куба»: база хранит именительный падеж.
             "cities", "population", "capital", "area", "currency", "location",
+            "recipe_ingredients", "recipe_time", "recipe_name", "recipe_description",
             "definition", "term", "recipe", "neighbours", "languages", "continent",
             "country", "state", "region", "region_info", "timezone" ->
                 QueryParser.stem(QueryParser.toNominative(entity))
@@ -304,6 +315,9 @@ object QueryParser {
                 value.endsWith("хе") -> value.dropLast(1) + "а"
             value.endsWith("е") -> value.dropLast(1) + "а"
             value.endsWith("ы") -> value.dropLast(1)                       // Кубы → Куба
+            // «борща» → «борщ» (родительный от -щ/-ч/-ш/-ж): отнимаем «а».
+            value.endsWith("ща") || value.endsWith("ча") ||
+                value.endsWith("ша") || value.endsWith("жа") -> value.dropLast(1)
             value.endsWith("у") -> value.dropLast(1) + "а"
             value.endsWith("ом") -> value.dropLast(2)
             value.endsWith("ах") -> value.dropLast(2) + "а"

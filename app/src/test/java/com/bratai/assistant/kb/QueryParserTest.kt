@@ -127,7 +127,7 @@ class QueryParserTest {
 
         // «что такое X» разбирается как term, блюдо/понятие решает база.
         assertEquals("term", kind("что такое борщ"))
-        assertEquals("recipe", kind("сколько варить борщ"))
+        assertEquals("recipe_time", kind("сколько варить борщ"))
 
         assertEquals("term", kind("что значит инфляция"))
         assertEquals("term", kind("объясни термин инфляция"))

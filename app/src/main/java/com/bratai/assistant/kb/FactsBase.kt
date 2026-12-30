@@ -136,11 +136,22 @@ class FactsBase(
             return text?.let { Answer.Found(it) } ?: Answer.NotFound
         }
 
+        // Рецепты живут отдельными kind (recipe_name/recipe_ingredients/…),
+        // поэтому собираем их сведения вместе и отвечаем одной фразой.
+        if (parsed.kind.startsWith("recipe")) {
+            val text = recipeAnswer(stem, parsed.kind)
+            onLog(
+                "recipe: $stem за ${System.currentTimeMillis() - startedAt} мс → " +
+                    (text?.take(60) ?: "нет")
+            )
+            return text?.let { Answer.Found(it) } ?: Answer.NotFound
+        }
+
         val rows = when (parsed.kind) {
-            "term" -> lookup(stem, "recipe").ifEmpty { lookup(stem, "term") }
+            "term" -> lookup(stem, "recipe_name").ifEmpty { lookup(stem, "term") }
             "definition" -> lookup(stem, "definition")
                 .ifEmpty { lookup(stem, "term") }
-                .ifEmpty { lookup(stem, "recipe") }
+                .ifEmpty { lookup(stem, "recipe_name") }
             else -> lookup(stem, parsed.kind)
         }
 
@@ -155,6 +166,42 @@ class FactsBase(
         )
 
         return text?.let { Answer.Found(it) } ?: Answer.NotFound
+    }
+
+    // Рецепт: имя, ингредиенты, время. Голосом — только состав (≤120 символов),
+    // полный текст шагов остаётся на экране.
+    private fun recipeAnswer(stem: String, kind: String): String? {
+
+        fun take(k: String): String? = lookup(stem, k).firstOrNull()?.value?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "рецепт" }
+
+        val name = take("recipe_name") ?: return null
+        val category = take("recipe_category")
+        val ingredients = take("recipe_ingredients")
+        val time = take("recipe_time")
+        val description = take("recipe_description")
+
+        onLog(
+            "recipe: $name ингредиенты=${ingredients?.split(';')?.size ?: 0} " +
+                "время=${time ?: "нет"}"
+        )
+
+        return when (kind) {
+            "recipe_time" -> if (time != null) "$name — время готовки: $time." else
+                "$name — время не указано."
+            "recipe_ingredients" -> {
+                if (ingredients == null) null
+                else {
+                    val head = if (category != null) "$name — ${category.lowercase()}." else "$name."
+                    "$head Нужно: $ingredients."
+                }
+            }
+            else -> {
+                // Общий вопрос о блюде: описание + состав.
+                val head = description ?: if (category != null) "$name — ${category.lowercase()}." else "$name."
+                if (ingredients != null) "$head Нужно: $ingredients." else head
+            }
+        }
     }
 
     // Города страны — только крупные (от 300 000 жителей): перечислять
