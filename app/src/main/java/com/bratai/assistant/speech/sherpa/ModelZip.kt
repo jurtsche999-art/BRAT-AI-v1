@@ -37,7 +37,10 @@ object ModelZip {
         val baseNames = clean.map { it.substringAfterLast('/') }
 
         val onnx = baseNames.filter { it.endsWith(".onnx", ignoreCase = true) }.distinct()
-        val tokens = baseNames.firstOrNull { it.equals("tokens.txt", ignoreCase = true) }
+        // Любой файл, в имени которого есть «tokens» и расширение .txt.
+        val tokens = baseNames.firstOrNull {
+            it.lowercase().contains("tokens") && it.lowercase().endsWith(".txt")
+        }
 
         // 1. Сначала zipformer: нужны все три onnx + tokens.
         val hasAllZipformer = ZIPFORMER_FILES.all { required ->
@@ -59,7 +62,7 @@ object ModelZip {
 
             tokens == null -> return Plan(
                 Format.UNKNOWN, options,
-                emptyList(), "В архиве нет tokens.txt рядом с моделью"
+                emptyList(), "В архиве нет файла tokens*.txt рядом с моделью"
             )
 
             onnx.size > 1 -> return Plan(
@@ -69,10 +72,13 @@ object ModelZip {
 
             else -> {
                 // Имя папки — из названия модели: t-one_model.onnx → t-one
-                val folder = onnx.first()
-                    .removeSuffix(".onnx").removeSuffix("_model")
-                    .substringAfterLast('/')
-                    .ifBlank { "custom-model" }
+                val base = onnx.first().removeSuffix(".onnx").substringAfterLast('/')
+                val folder = when {
+                    base.startsWith("gigaam", ignoreCase = true) -> "gigaam"
+                    base.startsWith("t-one", ignoreCase = true) ||
+                        base.startsWith("tone", ignoreCase = true) -> "t-one"
+                    else -> base.removeSuffix("_model").ifBlank { "custom-model" }
+                }
 
                 return Plan(Format.SINGLE_ONNX, folder, listOf(onnx.first(), tokens))
             }

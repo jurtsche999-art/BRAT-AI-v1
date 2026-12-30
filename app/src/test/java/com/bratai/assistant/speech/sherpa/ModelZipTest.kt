@@ -34,13 +34,14 @@ class ModelZipTest {
     }
 
     @Test
-    fun singleOnnxTone() {
+    fun singleOnnxToneWithPrefixedTokens() {
 
+        // Владелец: любые файлы с «tokens» в имени принимаем.
         val plan = ModelZip.plan("t-one.zip", listOf("t-one_model.onnx", "t-one_tokens.txt"))
 
-        // tokens.txt обязателен с точным именем — t-one_tokens.txt не подходит.
-        assertFalse(plan.ok)
-        assertEquals("В архиве нет tokens.txt рядом с моделью", plan.error)
+        assertTrue(plan.ok)
+        assertEquals(ModelZip.Format.SINGLE_ONNX, plan.format)
+        assertEquals("t-one", plan.folderName)
     }
 
     @Test
@@ -59,7 +60,7 @@ class ModelZipTest {
 
         assertTrue(plan.ok)
         assertEquals(ModelZip.Format.SINGLE_ONNX, plan.format)
-        assertEquals("gigaam_v3_e2e_ctc_int8", plan.folderName)
+        assertEquals("gigaam", plan.folderName)
     }
 
     @Test

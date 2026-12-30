@@ -15,6 +15,13 @@ import com.k2fsa.sherpa.onnx.OnlineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OnlineZipformer2CtcModelConfig
 import com.k2fsa.sherpa.onnx.OnlineNeMoCtcModelConfig
 import com.k2fsa.sherpa.onnx.OnlineToneCtcModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
+import com.k2fsa.sherpa.onnx.OfflineStream
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
@@ -43,6 +50,10 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
     }
 
     private var recognizer: OnlineRecognizer? = null
+
+    // Offline-распознаватель (T-one / GigaAM) живёт отдельно от streaming.
+    private var offlineRecognizer: OfflineRecognizer? = null
+    private var offlineMode = false
 
     // Текущий сеанс. Поток-работник держит свой маркер: если после
     // «тап → стоп → тап за 200 мс» поднялся новый сеанс, старый поток видит
@@ -79,8 +90,56 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         return ModelZip.singleOnnx(dir) != null
     }
 
+    // Загрузка одиночной offline-модели (T-one / GigaAM).
+    @Synchronized
+    private fun loadOfflineModel(dir: File, model: File): Boolean {
+
+        val tokens = dir.listFiles { f ->
+            f.isFile && f.name.lowercase().contains("tokens") && f.name.endsWith(".txt")
+        }?.firstOrNull()
+
+        if (tokens == null) {
+            android.util.Log.w("BRAT", "Модель не подошла: нет tokens*.txt")
+            return false
+        }
+
+        val config = OfflineRecognizerConfig(
+            featConfig = FeatureConfig(SAMPLE_RATE, 80, 0.0f),
+            modelConfig = OfflineModelConfig(
+                transducer = OfflineTransducerModelConfig(),
+                paraformer = OfflineParaformerModelConfig(),
+                whisper = com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig(),
+                fireRedAsr = com.k2fsa.sherpa.onnx.OfflineFireRedAsrModelConfig(),
+                moonshine = com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig(),
+                nemo = OfflineNemoEncDecCtcModelConfig(model = model.absolutePath),
+                senseVoice = com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig(),
+                tokens = tokens.absolutePath,
+                numThreads = 2,
+                debug = false,
+                modelType = "nemo_ctc"
+            ),
+            decodingMethod = "greedy_search"
+        )
+
+        offlineRecognizer = try {
+            // assetManager = null → файлы читаются с диска
+            OfflineRecognizer(assetManager = null, config = config)
+        } catch (e: Throwable) {
+            android.util.Log.w("BRAT", "Модель не подошла: ${e.message}")
+            null
+        }
+
+        offlineMode = offlineRecognizer != null
+
+        if (offlineRecognizer == null) {
+            android.util.Log.w("BRAT", "Модель не подошла: ${model.name} не открылась")
+        }
+
+        return offlineMode
+    }
+
     // Движок уже поднят (можно слушать без ожидания).
-    fun isLoaded(): Boolean = recognizer != null
+    fun isLoaded(): Boolean = recognizer != null || offlineRecognizer != null
 
     // Готовит движок (блокирует на время создания onnx-сессии, 1–3 с).
     // Для экранов, где UI готов подождать; для старта Activity — loadModelAsync.
@@ -101,48 +160,13 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         val bpeVocab = bpeVocabFile()
         val useHotwords = bpeVocab.isFile
 
-        // Одиночный onnx (T-one / GigaAM) — не трансдьюсер, а CTC-модель.
-        // Угадываем по имени файла: t-one → tone_ctc, остальное → nemo_ctc.
+        // Одиночный onnx (T-one / GigaAM) — OFFLINE-модель (NeMo EncDec CTC).
+        // Раньше её гнали через OnlineRecognizer, и sherpa делала _Exit(-1):
+        // приложение вылетало молча. Здесь — отдельный offline-распознаватель.
         val single = ModelZip.singleOnnx(dir)
 
         if (single != null && !File(dir, "encoder.onnx").isFile) {
-
-            val isTone = single.name.contains("t-one", ignoreCase = true) ||
-                single.name.contains("tone", ignoreCase = true)
-
-            val modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(),
-                paraformer = OnlineParaformerModelConfig(),
-                zipformer2Ctc = OnlineZipformer2CtcModelConfig(),
-                neMoCtc = if (isTone) OnlineNeMoCtcModelConfig()
-                    else OnlineNeMoCtcModelConfig(model = single.absolutePath),
-                toneCtc = if (isTone) OnlineToneCtcModelConfig(model = single.absolutePath)
-                    else OnlineToneCtcModelConfig(),
-                tokens = File(dir, "tokens.txt").absolutePath,
-                numThreads = 2,
-                modelType = if (isTone) "tone_ctc" else "nemo_ctc"
-            )
-
-            recognizer = try {
-                OnlineRecognizer(
-                    config = OnlineRecognizerConfig(
-                        featConfig = FeatureConfig(SAMPLE_RATE, 80, 0.0f),
-                        modelConfig = modelConfig,
-                        endpointConfig = endpointConfig(),
-                        enableEndpoint = true,
-                        decodingMethod = "greedy_search"
-                    )
-                )
-            } catch (e: Throwable) {
-                android.util.Log.w("BRAT", "Модель не подошла: ${e.message}")
-                null
-            }
-
-            if (recognizer == null) {
-                android.util.Log.w("BRAT", "Модель не подошла: ${single.name} не открылась")
-            }
-
-            return recognizer != null
+            return loadOfflineModel(dir, single)
         }
 
         val modelConfig = OnlineModelConfig(
@@ -262,6 +286,10 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         recognizer?.release()
         recognizer = null
+
+        offlineRecognizer?.release()
+        offlineRecognizer = null
+        offlineMode = false
     }
 
     @SuppressLint("MissingPermission")
@@ -275,6 +303,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         if (!loadModel()) {
             onError(if (isAvailable()) "движок распознавания не поднялся" else "локальная модель не скачана")
+            return
+        }
+
+        // Offline-модель (T-one / GigaAM): пишем звук и распознаём по остановке.
+        if (offlineMode) {
+            startListeningOffline(onPartial, onFinal, onError)
             return
         }
 
@@ -409,6 +443,112 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 }
             }
         }, "brat-sherpa-stt")
+
+        worker?.start()
+    }
+
+    // Запись звука для offline-модели: держим буфер и распознаём после stop().
+    private var offlineBuffer: java.io.ByteArrayOutputStream? = null
+
+    private fun startListeningOffline(
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                AudioRecord.getMinBufferSize(
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+                ) * 2
+            )
+        } catch (e: Exception) {
+            onError("микрофон недоступен")
+            return
+        }
+
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            onError("микрофон занят")
+            return
+        }
+
+        val buffer = java.io.ByteArrayOutputStream()
+        offlineBuffer = buffer
+
+        val token = Any()
+        session = token
+        recorder = record
+        running = true
+
+        onPartial("слушаю…")
+
+        worker = Thread({
+
+            val samples = ShortArray(1600)
+
+            try {
+                record.startRecording()
+
+                while (running && session === token) {
+                    val read = record.read(samples, 0, samples.size)
+                    if (read <= 0) {
+                        Thread.sleep(10)
+                        continue
+                    }
+
+                    // Копим как PCM16: так не теряем точность и не растим память вдвое.
+                    var i = 0
+                    while (i < read) {
+                        val value = samples[i].toInt()
+                        buffer.write(value and 0xFF)
+                        buffer.write((value shr 8) and 0xFF)
+                        i++
+                    }
+                }
+
+                // Распознаём накопленное одной сессией.
+                val bytes = buffer.toByteArray()
+                val floats = FloatArray(bytes.size / 2) { index ->
+                    val lo = bytes[index * 2].toInt() and 0xFF
+                    val hi = bytes[index * 2 + 1].toInt()
+                    ((hi shl 8) or lo).toShort() / 32768.0f
+                }
+
+                if (floats.size > SAMPLE_RATE / 2) {
+
+                    val stream = offlineRecognizer?.createStream()
+
+                    if (stream != null) {
+                        stream.acceptWaveform(floats, SAMPLE_RATE)
+                        offlineRecognizer?.decode(stream)
+                        val result = offlineRecognizer?.getResult(stream)
+                        stream.release()
+
+                        val text = result?.text?.trim().orEmpty()
+
+                        if (text.isNotEmpty()) onFinal(text)
+                        else onError("ничего не разобрал")
+                    }
+                }
+
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "offline-распознавание: ${e.message}")
+                onError("распознавание прервалось")
+            } finally {
+                runCatching { record.stop() }
+                runCatching { record.release() }
+                offlineBuffer = null
+                if (session === token) {
+                    session = null
+                    running = false
+                }
+            }
+        }, "brat-sherpa-offline")
 
         worker?.start()
     }
