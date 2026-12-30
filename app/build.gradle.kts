@@ -15,7 +15,8 @@ android {
             System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
         versionCode = buildNumber
-        versionName = "1.0.0"
+        // Видно, какая сборка стоит: 1.0.70 = versionName при versionCode 70.
+        versionName = "1.0.$buildNumber"
 
         // AAR sherpa-onnx везёт 4 архитектуры; телефон arm64 — остальное лишние 91 МиБ.
         ndk {
