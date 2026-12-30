@@ -98,7 +98,8 @@ class AnswerFormatTest {
 
         // Старая база без facts не должна оставаться в приложении:
         // проверка идёт по версии и наличию таблицы, а не по размеру.
-        assertEquals(3, com.bratai.assistant.kb.FactsBase.DB_VERSION)
+        assertEquals(4, com.bratai.assistant.kb.FactsBase.DB_VERSION)
+        assertEquals(144_897, com.bratai.assistant.kb.FactsBase.EXPECTED_FACTS)
     }
 
     @Test

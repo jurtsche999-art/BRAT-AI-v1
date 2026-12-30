@@ -17,9 +17,13 @@ class FactsBase(
 
         const val ASSET_NAME = "страны_города.sqlite"
 
-        // Версия базы: новая сборка с другим набором таблиц должна заменить старую
-        // распакованную копию в files/knowledge.
-        const val DB_VERSION = 3
+        // Версия базы: номер растёт при каждом обновлении базы в assets.
+        // 4 = база 30.12.26 (144 897 фактов, новые kind).
+        const val DB_VERSION = 4
+
+        // Сколько фактов должно быть в актуальной базе. Это надёжный признак:
+        // старая копия с тем же country, но меньшим числом строк, не пройдёт.
+        const val EXPECTED_FACTS = 144_897
 
         // База кладётся в files/knowledge при первом запуске и перезаписывается,
         // если версия сменилась или в файле нет таблицы facts.
@@ -31,10 +35,10 @@ class FactsBase(
             val target = File(dir, ASSET_NAME)
             val versionFile = File(dir, "$ASSET_NAME.v")
 
-            // Свежесть — по СОДЕРЖИМОСТИ: v65 записала «.v = 3» для старой базы
-            // (70k без country), и версия вводила в заблуждение.
+            // Свежесть — по СОДЕРЖИМОСТИ и числу строк: файл версии мог врать
+            // (v65 записала «.v = 3» для старой базы), а «country» есть и в v70.
             val fresh = target.isFile && target.length() > 1_000_000 &&
-                hasFactsTable(target) && hasCityCountries(target)
+                hasFactsTable(target) && factsCount(target) >= EXPECTED_FACTS
 
             if (fresh) return target
 
@@ -49,18 +53,16 @@ class FactsBase(
             return target
         }
 
-        // Есть ли в базе страны для городов: признак актуальной сборки
-        // (в старой 70k записи kind='country' отсутствовали).
-        private fun hasCityCountries(file: File): Boolean = try {
+        // Сколько фактов в файле базы; -1 — открыть не удалось.
+        private fun factsCount(file: File): Int = try {
             SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
                 .use { db ->
-                    db.rawQuery(
-                        "SELECT count(*) FROM facts WHERE kind = 'country' LIMIT 1",
-                        null
-                    ).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
+                    db.rawQuery("SELECT count(*) FROM facts", null).use { c ->
+                        if (c.moveToFirst()) c.getInt(0) else -1
+                    }
                 }
         } catch (e: Exception) {
-            false
+            -1
         }
 
         // Есть ли в файле таблица facts (старая база FTS её не имеет).
