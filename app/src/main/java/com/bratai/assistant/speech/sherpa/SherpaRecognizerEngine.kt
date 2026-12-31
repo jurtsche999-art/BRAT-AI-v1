@@ -103,22 +103,9 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
     // поэтому проверяем сами и отказываем мягко.
     private fun loadOfflineModel(dir: File, model: File): Boolean {
 
-        val name = model.name.lowercase()
-
-        val isTone = name.startsWith("t-one") || name.startsWith("tone")
-
         android.util.Log.w(
-            "BRAT", "stt: offline-модель ${model.name} в папке ${dir.name}, тип=" +
-                if (isTone) "tone_ctc" else "nemo_ctc"
+            "BRAT", "stt: offline-модель ${model.name} в папке ${dir.name}"
         )
-
-        if (!isTone && !ModelOnnx.metadataHas(model, "vocab_size")) {
-            android.util.Log.w(
-                "BRAT",
-                "stt: у ${model.name} нет vocab_size — nemo_ctc не подойдёт, модель пропущена"
-            )
-            return false
-        }
 
         val tokens = dir.listFiles { f ->
             f.isFile && f.name.lowercase().contains("tokens") && f.name.endsWith(".txt")
@@ -137,13 +124,16 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 whisper = com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig(),
                 fireRedAsr = com.k2fsa.sherpa.onnx.OfflineFireRedAsrModelConfig(),
                 moonshine = com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig(),
-                // T-one в nemo-конфиг не подходит (нет словаря в метаданных).
-                nemo = OfflineNemoEncDecCtcModelConfig(),
+                // Путь к модели ОБЯЗАТЕЛЕН: пустой конфиг давал «Please provide a model»
+                // и sherpa убивала процесс через exit(255).
+                nemo = OfflineNemoEncDecCtcModelConfig(model = model.absolutePath),
                 senseVoice = com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig(),
                 tokens = tokens.absolutePath,
                 numThreads = 2,
                 debug = false,
-                modelType = if (isTone) "tone_ctc" else "nemo_ctc"
+                // tone_ctc существует только в online-распознавателе; в offline
+                // список типов другой — sherpa сам определит тип по модели.
+                modelType = "nemo_ctc"
             ),
             decodingMethod = "greedy_search"
         )
