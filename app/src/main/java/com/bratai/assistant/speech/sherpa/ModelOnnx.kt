@@ -45,6 +45,11 @@ object ModelOnnx {
     // ---------------- opset ----------------
 
     // Все opset_import модели (поле 8 ModelProto).
+    //
+    // Ключевая тонкость опросника protobuf: в блоках, вложенных в ModelProto,
+    // первыми идут имя оператора/граф, и только потом поля 1/2. Поэтому домен
+    // берём как ВСЮ последовательность field 1 через запятую (в блоках "0x42"
+    // он один), а не «последнее прочитанное 0x0A».
     fun opsets(data: ByteArray, length: Int): List<Opsets> {
 
         val result = ArrayList<Opsets>()
@@ -52,25 +57,24 @@ object ModelOnnx {
 
         while (index < length - 2) {
 
-            if ((data[index].toInt() and 0xFF) != 0x42) { // field 8, wire 2
+            if ((data[index].toInt() and 0xFF) != 0x42) {
                 index++
                 continue
             }
 
             val (size, start) = readVarint(data, index + 1, length)
             // Блок opset_import короткий (домен + версия). Длинный блок 0x42 —
-            // это граф или веса, туда не лезем, иначе на модели в 144 МБ
-            // получаем лишние «домены» из случайных байтов.
+            // это граф или веса, туда не лезем.
             if (size <= 0 || size > 64 || start <= 0 || start + size > length) {
                 index++
                 continue
             }
 
-            var domain = ""
-            var version = 0
-            var pos = start
             val end = start + size
+            var versions = 0
+            val domains = ArrayList<String>()
 
+            var pos = start
             while (pos < end - 1) {
                 val tag = data[pos].toInt() and 0xFF
                 val field = tag shr 3
@@ -79,23 +83,26 @@ object ModelOnnx {
                 if (wire == 0) {
                     val (value, after) = readVarint(data, pos + 1, end)
                     if (after <= pos) break
-                    if (field == 2) version = value
+                    if (field == 2) versions = value
                     pos = after
                 } else if (wire == 2) {
                     val (len, textStart) = readVarint(data, pos + 1, end)
                     if (len < 0 || textStart <= 0 || textStart + len > end) break
-                    if (field == 1) domain = String(data, textStart, len, Charsets.UTF_8)
+                    if (field == 1) domains.add(String(data, textStart, len, Charsets.UTF_8))
                     pos = textStart + len
                 } else {
                     break
                 }
             }
 
-            // Версия opset в реальности 1..25. Больше — случайные байты веса,
-            // попавшие в разбор хвоста файла.
-            if (version in 1..MAX_OPSET_VERSION && (domain != "ai.onnx.ml" || version <= MAX_ML_OPSET)) {
-                result.add(Opsets(domain.ifBlank { "ai.onnx" }, version))
+            val domain = domains.joinToString(",")
+
+            if (versions in 1..MAX_OPSET_VERSION &&
+                (domain != "ai.onnx.ml" || versions <= MAX_ML_OPSET)
+            ) {
+                result.add(Opsets(domain.ifBlank { "ai.onnx" }, versions))
             }
+
             index = end
         }
 
