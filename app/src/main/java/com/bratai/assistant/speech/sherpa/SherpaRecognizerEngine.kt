@@ -154,7 +154,9 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                     paraformer = OnlineParaformerModelConfig(),
                     zipformer2Ctc = OnlineZipformer2CtcModelConfig(),
                     neMoCtc = OnlineNeMoCtcModelConfig(),
-                    t_one_ctc = OnlineToneCtcModelConfig(model = model.absolutePath),
+                    // Имя поля в Kotlin-обёртке sherpa — toneCtc (не t_one_ctc: так называется
+                    // флаг в C++). См. OnlineModelConfig.kt AAR 1.12.13.
+                    toneCtc = OnlineToneCtcModelConfig(model = model.absolutePath),
                     tokens = tokens.absolutePath,
                     numThreads = 2,
                     debug = true,
