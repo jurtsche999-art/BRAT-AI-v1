@@ -54,7 +54,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 
     // v1: движок речи — Sherpa-ONNX (AAR файлом, не из Maven). Vosk из v0 не переносится.
-    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
+    // 1.12.13 — последняя ветка, где t-one уже есть в streaming-распознавателе
+        // (CHANGELOG 1.12.13: «Add C++ and Python support for T-one streaming Russian ASR»,
+        // поля t_one_ctc / toneCtc в OnlineModelConfig). Все модели проверены на 1.12.13.
+        implementation(files(
+            file("libs/sherpa-onnx-1.12.13.aar").takeIf { it.isFile }
+                ?: file("libs/sherpa-onnx-1.13.8.aar")
+        ))
 
     // Четвёртая ступень (профиль Full): llama.cpp через de.kherud:llama 4.2.0.
     // Классы — из libs/llama-android.jar, нативная libjllama.so — из jniLibs/arm64-v8a.
