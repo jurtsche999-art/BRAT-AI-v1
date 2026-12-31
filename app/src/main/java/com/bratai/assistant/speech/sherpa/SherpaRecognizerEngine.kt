@@ -70,6 +70,11 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
     @Volatile private var running = false
 
+    // Для сравнения моделей: момент начала записи и модели — чтобы журнал
+    // показывал «сколько миллисекунд от начала фразы до распознанного текста».
+    @Volatile private var listenStartedAt = 0L
+    @Volatile private var loadedKind = "none"
+
     @Volatile private var released = false
 
     private var loader: Thread? = null
@@ -120,12 +125,15 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         val keys = ModelOnnx.keys(model)
 
+        val opsets = ModelOnnx.opsets(model)
+
         android.util.Log.w(
-            "BRAT", "stt: метаданные модели: " +
-                (if (keys.isEmpty()) "нет" else keys.sorted().joinToString(", "))
+            "BRAT", "stt: opset модели: " +
+                (if (opsets.isEmpty()) "нет" else opsets.joinToString(", ") { "${it.domain}=${it.version}" }) +
+                "; метаданные: " + (if (keys.isEmpty()) "нет" else keys.sorted().joinToString(", "))
         )
 
-        val decision = SingleModel.decide(keys)
+        val decision = SingleModel.decide(model)
 
         if (!decision.supported) {
             android.util.Log.w("BRAT", "Модель не подошла: " + decision.reason)
@@ -308,6 +316,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         session = token
         recorder = record
         running = true
+        listenStartedAt = System.currentTimeMillis()
 
         worker = Thread({
 
@@ -353,6 +362,11 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 }
 
                 val tail = engine.getResult(sessionStream).text.trim()
+
+                android.util.Log.w(
+                    "BRAT", "stt: время распознавания ${System.currentTimeMillis() - listenStartedAt} мс " +
+                        "(t-one, '${tail.take(40)}')"
+                )
 
                 if (tail.isNotEmpty() && tail != delivered) {
                     onFinal(tail)
@@ -616,6 +630,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         session = token
         recorder = record
         running = true
+        listenStartedAt = System.currentTimeMillis()
 
         worker = Thread({
 
@@ -667,6 +682,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
                 // Остаток фразы при ручной остановке.
                 val tail = engine.getResult(sessionStream).text
+
+                android.util.Log.w(
+                    "BRAT", "stt: время распознавания ${System.currentTimeMillis() - listenStartedAt} мс " +
+                        "(zipformer, '${tail.take(40)}')"
+                )
+
                 if (tail.isNotBlank() && tail != delivered) {
                     onFinal(tail.trim())
                 }
@@ -737,6 +758,7 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         session = token
         recorder = record
         running = true
+        listenStartedAt = System.currentTimeMillis()
 
         onPartial("слушаю…")
 
@@ -784,8 +806,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
                         val text = result?.text?.trim().orEmpty()
 
+                        android.util.Log.w(
+                            "BRAT", "stt: время распознавания ${System.currentTimeMillis() - listenStartedAt} мс " +
+                                "(gigaam/nemo, '${text.take(40)}')"
+                        )
+
                         if (text.isNotEmpty()) onFinal(text)
-                        else onError("ничего не разобрал")
                     }
                 }
 

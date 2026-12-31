@@ -2,48 +2,150 @@ package com.bratai.assistant.speech.sherpa
 
 import java.io.File
 
-// Проверка метаданных ONNX до загрузки в sherpa.
+// Проверка ONNX-модели до вызова sherpa.
 //
-// Зачем: sherpa на неподходящей модели делает exit(255) — процесс умирает
-// молча. Проверено по исходникам sherpa-onnx 1.13.8:
-//   offline-nemo-enc-dec-ctc-model.cc:Init читает macro SHERPA_ONNX_READ_META_DATA
-//   (vocab_size, subsampling_factor) → при отсутствии SHERPA_ONNX_EXIT(-1);
-//   online-t-one-ctc-model.cc:Init требует frame_length_ms, state_dim, sample_rate.
+// Две независимые причины, по которым приложение умирало молча (обе проверены
+// на настоящих файлах 31.12.26):
 //
-// Правильное место ключей — блок metadata_props ModelProto (поле 14, тег 0x72).
-// Старый вариант искал подстроку в первых 256 КБ файла: «tokens.txt» в
-// graph.input срабатывал как ложное «есть». Здесь блок metadata_props
-// разбирается по proto, поэтому graph (входы/выходы) в ответ не попадает.
+//  1. opset. onnxruntime внутри sherpa принимает ai.onnx.ml только до 4. Модель,
+//     сконвертированная из PyTorch со всеми импортами (ai.onnx.ml = 5), валит
+//     процесс с «ONNX Runtime only *guarantees* support…» → SIGABRT прямо в
+//     нативном коде, и никакой Kotlin-catch не спасает.
+//  2. метаданные. Offline nemo_ctc читает vocab_size и subsampling_factor
+//     (offline-nemo-enc-dec-ctc-model.cc:Init → SHERPA_ONNX_EXIT(-1) без них);
+//     streaming t-one читает frame_length_ms, state_dim, sample_rate
+//     (online-t-one-ctc-model.cc:Init).
 //
+// Поэтому тип распознавателя решают только метаданные самой модели, а opset
+// проверяется первым — на нём модель отбраковывается без единого вызова sherpa.
 // Логика без Android — проверяется тестами на JVM.
 object ModelOnnx {
 
     const val KEY_MODEL_TYPE = "model_type"
     const val KEY_VOCAB_SIZE = "vocab_size"
     const val KEY_SUBSAMPLING = "subsampling_factor"
-    const val KEY_IS_GIGA_AM = "is_giga_am"
-
-    // T-one streaming-модель: её Init читает эти три ключа.
     const val KEY_FRAME_LENGTH_MS = "frame_length_ms"
     const val KEY_STATE_DIM = "state_dim"
     const val KEY_SAMPLE_RATE = "sample_rate"
 
-    // Тег metadata_props в ModelProto: field_number = 14, wire type 2 → 0x72.
+    // Максимум ai.onnx.ml в onnxruntime, который везёт sherpa.
+    const val MAX_ML_OPSET = 4
+
+    // Правдоподобный максимум версии opset (onnx 1.19 — opset 25).
+    const val MAX_OPSET_VERSION = 25
+
+    // metadata_props в ModelProto: поле 14, wire type 2.
     private const val METADATA_TAG = 0x72
 
-    // Метаданные лежат в хвосте файла, вслед за graph. Читаем последние 1 МБ
-    // (для sherpa-моделей хватает: проверено на t-one и gigaam).
     private const val TAIL_BYTES = 1024 * 1024
-    private const val TAIL_HEAD_BYTES = 4 * 1024 * 1024
+    private const val HEAD_BYTES = 512 * 1024
 
-    // Ключи метаданных модели.
+    data class Opsets(val domain: String, val version: Int)
+
+    // ---------------- opset ----------------
+
+    // Все opset_import модели (поле 8 ModelProto).
+    fun opsets(data: ByteArray, length: Int): List<Opsets> {
+
+        val result = ArrayList<Opsets>()
+        var index = 0
+
+        while (index < length - 2) {
+
+            if ((data[index].toInt() and 0xFF) != 0x42) { // field 8, wire 2
+                index++
+                continue
+            }
+
+            val (size, start) = readVarint(data, index + 1, length)
+            // Блок opset_import короткий (домен + версия). Длинный блок 0x42 —
+            // это граф или веса, туда не лезем, иначе на модели в 144 МБ
+            // получаем лишние «домены» из случайных байтов.
+            if (size <= 0 || size > 64 || start <= 0 || start + size > length) {
+                index++
+                continue
+            }
+
+            var domain = ""
+            var version = 0
+            var pos = start
+            val end = start + size
+
+            while (pos < end - 1) {
+                val tag = data[pos].toInt() and 0xFF
+                val field = tag shr 3
+                val wire = tag and 7
+
+                if (wire == 0) {
+                    val (value, after) = readVarint(data, pos + 1, end)
+                    if (after <= pos) break
+                    if (field == 2) version = value
+                    pos = after
+                } else if (wire == 2) {
+                    val (len, textStart) = readVarint(data, pos + 1, end)
+                    if (len < 0 || textStart <= 0 || textStart + len > end) break
+                    if (field == 1) domain = String(data, textStart, len, Charsets.UTF_8)
+                    pos = textStart + len
+                } else {
+                    break
+                }
+            }
+
+            // Версия opset в реальности 1..25. Больше — случайные байты веса,
+            // попавшие в разбор хвоста файла.
+            if (version in 1..MAX_OPSET_VERSION && (domain != "ai.onnx.ml" || version <= MAX_ML_OPSET)) {
+                result.add(Opsets(domain.ifBlank { "ai.onnx" }, version))
+            }
+            index = end
+        }
+
+        return result
+    }
+
+    // opset_import лежит в ModelProto ПОСЛЕ графа и весов (у t-one — за 300 байт
+    // до конца файла в 144 МБ), поэтому читаем голову и хвост, а не только начало.
+    fun opsets(file: File): List<Opsets> {
+
+        val fromTail = opsetsFromFile(file, TAIL_BYTES, tail = true)
+        if (fromTail.isNotEmpty()) return fromTail
+        return opsetsFromFile(file, HEAD_BYTES, tail = false)
+    }
+
+    private fun opsetsFromFile(file: File, size: Int, tail: Boolean): List<Opsets> {
+
+        return try {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val available = raf.length()
+                val length = if (available > size) size else available.toInt()
+                if (length <= 0) return emptyList()
+                raf.seek(if (tail && available > size) available - size else 0L)
+                val buffer = ByteArray(length)
+                raf.readFully(buffer)
+                opsets(buffer, length)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "onnx opset: ${e.message ?: e.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    // Модель не загрузится в sherpa из-за opset.
+    fun badOpsetReason(opsets: List<Opsets>): String {
+
+        val ml = opsets.firstOrNull { it.domain == "ai.onnx.ml" && it.version > MAX_ML_OPSET }
+            ?: return ""
+
+        return "opset ai.onnx.ml = ${ml.version} > $MAX_ML_OPSET: onnxruntime sherpa " +
+            "не примет модель и убьёт процесс (нужен opset <= $MAX_ML_OPSET)"
+    }
+
+    // ---------------- метаданные ----------------
+
     fun keys(file: File): Set<String> {
 
         val fromTail = keysFromFile(file, TAIL_BYTES, tail = true)
         if (fromTail.isNotEmpty()) return fromTail
-
-        // Резерв для моделей, где metadata_props стоит в начале файла.
-        return keysFromFile(file, TAIL_HEAD_BYTES, tail = false)
+        return keysFromFile(file, HEAD_BYTES, tail = false)
     }
 
     private fun keysFromFile(file: File, size: Int, tail: Boolean): Set<String> {
@@ -53,8 +155,7 @@ object ModelOnnx {
                 val available = raf.length()
                 val length = if (available > size) size else available.toInt()
                 if (length <= 0) return emptySet()
-                val start = if (tail && available > size) available - size else 0L
-                raf.seek(start)
+                raf.seek(if (tail && available > size) available - size else 0L)
                 val buffer = ByteArray(length)
                 raf.readFully(buffer)
                 keysFromBytes(buffer, length)
@@ -67,8 +168,7 @@ object ModelOnnx {
 
     fun metadataHas(file: File, key: String): Boolean = keys(file).contains(key)
 
-    // Разбор блока metadata_props: 0x72, varint-длина, внутри пары EntryProto
-    // (key = поле 1, тег 0x0A; value = поле 2, тег 0x12).
+    // Блок metadata_props (0x72) → его пары key/value.
     fun keysFromBytes(bytes: ByteArray, length: Int): Set<String> {
 
         val found = HashSet<String>()
@@ -95,12 +195,12 @@ object ModelOnnx {
         return found
     }
 
-    // Значение ключа из metadata_props (пустая строка, если ключа нет).
+    // Значение ключа из metadata_props ("" если ключа нет).
     fun value(file: File, key: String): String {
 
         val fromTail = valueFromFile(file, key, TAIL_BYTES, tail = true)
         if (fromTail.isNotEmpty()) return fromTail
-        return valueFromFile(file, key, TAIL_HEAD_BYTES, tail = false)
+        return valueFromFile(file, key, HEAD_BYTES, tail = false)
     }
 
     private fun valueFromFile(file: File, key: String, size: Int, tail: Boolean): String {
@@ -121,19 +221,19 @@ object ModelOnnx {
                         index++
                         continue
                     }
-                    val entries = entriesWithValues(buffer, block.first, block.second)
-                    entries.firstOrNull { it.first == key }?.second?.let { return it }
+                    entriesWithValues(buffer, block.first, block.second)
+                        .firstOrNull { it.first == key }
+                        ?.let { return it.second }
                     index = block.second
                 }
                 ""
             }
         } catch (e: Exception) {
-            android.util.Log.w("BRAT", "onnx metadata value: ${e.message?.let { it } ?: e.javaClass.simpleName}")
+            android.util.Log.w("BRAT", "onnx metadata value: ${e.message ?: e.javaClass.simpleName}")
             ""
         }
     }
 
-    // Границы блока metadata_props: (начало, конец) или null.
     private fun metadataBlock(bytes: ByteArray, index: Int, length: Int): Pair<Int, Int>? {
 
         if ((bytes[index].toInt() and 0xFF) != METADATA_TAG) return null
@@ -163,7 +263,6 @@ object ModelOnnx {
                 continue
             }
 
-            // Сразу за ключом должен стоять тег value 0x12.
             if (afterKey > 0 && afterKey < end && (bytes[afterKey].toInt() and 0xFF) == 0x12) {
                 val (value, afterValue) = readString(bytes, afterKey, end)
                 if (afterValue > 0) {
@@ -179,7 +278,6 @@ object ModelOnnx {
         return entries
     }
 
-    // varint: значение и позиция после него.
     fun readVarint(bytes: ByteArray, offset: Int, end: Int): Pair<Int, Int> {
 
         var value = 0
@@ -198,7 +296,6 @@ object ModelOnnx {
         return Pair(-1, -1)
     }
 
-    // Строка protobuf: тег уже пропущен, дальше varint-длина и байты.
     fun readString(bytes: ByteArray, tagPos: Int, end: Int): Pair<String?, Int> {
 
         val (size, start) = readVarint(bytes, tagPos + 1, end)
@@ -211,29 +308,14 @@ object ModelOnnx {
         return text.all { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' }
     }
 
-    // Подходит ли одиночный ONNX для offline-распознавания через nemo_ctc.
-    // sherpa читает vocab_size и subsampling_factor — без них exit(255).
+    // ---------------- решение ----------------
+
+    // Подходит ли для offline nemo_ctc (GigaAM и совместимые).
     fun canOfflineNemoCtc(keys: Set<String>): Boolean =
         keys.contains(KEY_VOCAB_SIZE) && keys.contains(KEY_SUBSAMPLING)
 
-    // Подходит ли одиночный ONNX для streaming T-one CTC.
+    // Подходит ли для streaming t-one CTC.
     fun canOnlineToneCtc(keys: Set<String>): Boolean =
         keys.contains(KEY_FRAME_LENGTH_MS) && keys.contains(KEY_STATE_DIM) &&
             keys.contains(KEY_SAMPLE_RATE)
-
-    // Почему модель не подошла — текст для лога (пусто = подошла).
-    fun rejectReason(keys: Set<String>): String {
-
-        if (canOnlineToneCtc(keys) || canOfflineNemoCtc(keys)) return ""
-
-        if (keys.isEmpty()) {
-            return "нет метаданных: ни t-one (frame_length_ms/state_dim/sample_rate), " +
-                "ни gigaam (vocab_size/subsampling_factor) — sherpa убьёт процесс"
-        }
-
-        val missing = ArrayList<String>()
-        if (!keys.contains(KEY_FRAME_LENGTH_MS)) missing.add(KEY_FRAME_LENGTH_MS)
-        if (!keys.contains(KEY_VOCAB_SIZE)) missing.add(KEY_VOCAB_SIZE)
-        return "нет ключей: " + missing.joinToString(", ") + " (есть: " + keys.joinToString(", ") + ")"
-    }
 }

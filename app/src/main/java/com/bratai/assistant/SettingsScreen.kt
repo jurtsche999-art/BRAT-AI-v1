@@ -15,9 +15,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.llm.LlmModelManager
+import com.bratai.assistant.speech.sherpa.ExtraModels
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
+import com.bratai.assistant.speech.sherpa.SingleModel
 import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
@@ -372,6 +374,119 @@ class SettingsScreen : Activity() {
                     "(t-one, gigaam) — формат определяется по содержимому."
             )
         )
+
+        buildCompareSection(body)
+    }
+
+    // Сравнение распознавателей: zipformer / t-one / gigaam в одной папке.
+    private fun buildCompareSection(body: LinearLayout) {
+
+        body.addView(
+            TextView(this).apply {
+                text = "Сравнение моделей распознавания"
+                textSize = 14f
+                setTextColor(Theme.TEXT)
+                setPadding(0, dp(10f), 0, dp(2f))
+            }
+        )
+
+        val active = modelManager.activeDirName()
+
+        for (entry in modelManager.extraModels()) {
+
+            val row = row()
+
+            row.addView(
+                TextView(this).apply {
+                    text = ExtraModels.title(entry) + if (entry.dir == active) " ✓" else ""
+                    textSize = 13f
+                    setTextColor(Theme.TEXT)
+                },
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+
+            val ready = modelManager.isExtraReady(entry.key)
+
+            row.addView(
+                AccentButton(this, if (ready) "Включить" else "Скачать").apply {
+                    onTap = {
+                        if (ready) selectModel(entry.dir)
+                        else downloadExtraModel(entry)
+                    }
+                }
+            )
+
+            body.addView(row)
+        }
+
+        body.addView(
+            AccentButton(this, "← Вернуться на zipformer").apply {
+                onTap = { selectModel(SherpaModelManager.DIR_NAME) }
+            }
+        )
+
+        body.addView(
+            hint(
+                "Переключение — одним тапом, все модели лежат рядом и не удаляются. " +
+                    "В журнале после каждой фразы будет строка «stt: время распознавания»: " +
+                    "сравнивай её на одинаковых фразах."
+            )
+        )
+    }
+
+    // Переключение активной модели и перезапуск движка.
+    private fun selectModel(dir: String) {
+
+        modelManager.selectDir(dir)
+
+        val engine = SpeechEngines.recognizer(this)
+        sherpaEngine = engine
+        engine.releaseModel()
+
+        statusView.text = "Модель: $dir"
+
+        val file = java.io.File(modelManager.modelDir(), "model.onnx")
+        val decision = if (file.isFile) SingleModel.decide(file) else null
+
+        if (decision != null && !decision.supported) {
+            statusView.text = "Модель: $dir — не подойдёт: ${decision.reason}"
+            android.util.Log.w("BRAT", "stt: выбран ${dir}, ${decision.reason}")
+        }
+
+        engine.loadModelAsync { ready ->
+            runOnUiThread {
+                if (ready) statusView.text = "Модель: $dir — готова"
+                else statusView.text = "Модель: $dir — не поднялась, смотри лог"
+            }
+        }
+
+        refreshModelRow()
+        refreshAbout()
+    }
+
+    // Скачивание t-one / gigaam из assets/models_extra.json.
+    private fun downloadExtraModel(entry: ExtraModels.Entry) {
+
+        statusView.text = "Скачиваю ${entry.key}: 0%"
+
+        modelManager.downloadExtra(
+            entry.key,
+            onProgress = { percent ->
+                runOnUiThread {
+                    val text = if (percent >= 0) "${entry.key}: $percent%" else "${entry.key}: ${-percent} МБ"
+                    statusView.text = text
+                    modelSubtitle.text = text + " · модель распознавания"
+                }
+            },
+            onDone = { ok, message ->
+                runOnUiThread {
+                    statusView.text = message
+                    refreshModelRow()
+                    refreshAbout()
+                    if (ok) selectModel(entry.dir)
+                }
+            }
+        )
     }
 
     // Список установленных моделей: APK-модель + zip-модели.
@@ -392,11 +507,7 @@ class SettingsScreen : Activity() {
             .setTitle("Модель распознавания")
             .setItems(names) { _, index ->
                 val dir = dirs.getOrNull(index) ?: return@setItems
-                modelManager.selectDir(dir)
-                sherpaEngine?.releaseModel()
-                statusView.text = "Модель: $dir"
-                refreshModelRow()
-                refreshAbout()
+                selectModel(dir)
             }
             .setNegativeButton("Отмена", null)
             .show()

@@ -238,7 +238,10 @@ class SherpaModelManager(private val context: Context) {
         return names
     }
 
-    fun files(): List<ModelFile> {
+    fun files(): List<ModelFile> = files(DIR_NAME)
+
+    // Файлы конкретной модели из assets/model_urls.json (zipformer по умолчанию).
+    fun files(dirName: String): List<ModelFile> {
 
         val json = try {
             context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() }
@@ -250,18 +253,193 @@ class SherpaModelManager(private val context: Context) {
         return parseModelFiles(json)
     }
 
+    // Альтернативные модели (t-one, gigaam) из assets/models_extra.json.
+    fun extraModels(): List<ExtraModels.Entry> {
+
+        val json = try {
+            context.assets.open(ExtraModels.ASSET).bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "models_extra.json: ${e.message ?: e.javaClass.simpleName}")
+            return emptyList()
+        }
+
+        return ExtraModels.parse(json)
+    }
+
+    fun extraModel(key: String): ExtraModels.Entry? =
+        extraModels().firstOrNull { it.key == key || it.dir == key }
+
+    // Скачивание альтернативной модели по ключу из models_extra.json.
+    fun downloadExtra(key: String, onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
+
+        val entry = extraModel(key)
+
+        if (entry == null) {
+            onDone(false, "Нет такой модели в списке")
+            return
+        }
+
+        downloadFiles(entry.dir, entry.files, onProgress, onDone)
+    }
+
+    // Готова ли альтернативная модель к работе (по списку файлов).
+    fun isExtraReady(key: String): Boolean {
+
+        val entry = extraModel(key) ?: return false
+        val dir = File(baseDir(), entry.dir)
+
+        return entry.files.all { verifyFile(File(dir, it.name), it.sizeBytes, it.sha256) }
+    }
+
+    // Развёрнутая установка из zip: появляется папка, которой нет в списках.
+    fun customDirs(): List<String> =
+        baseDir().listFiles { f -> f.isDirectory && isModelDir(f) }
+            ?.map { it.name }
+            ?.filter { name -> name != DIR_NAME && extraModels().none { it.dir == name } }
+            ?.sorted() ?: emptyList()
+
     fun isModelReady(): Boolean {
 
-        // Своя модель из zip: у неё нет списка ожидаемых файлов в model_urls.json.
+        // Своя модель (zip или скачанная альтернатива): файлы проверяем по её списку.
+        val active = activeDirName()
         val dir = modelDir()
-        if (activeDirName() != DIR_NAME) return isModelDir(dir)
 
-        val expected = files()
+        if (active != DIR_NAME) {
+
+            val extra = extraModels().firstOrNull { it.dir == active }
+            if (extra != null) {
+                return extra.files.all { verifyFile(File(dir, it.name), it.sizeBytes, it.sha256) }
+            }
+
+            return isModelDir(dir)
+        }
+
+        val expected = files(DIR_NAME)
         if (expected.isEmpty()) return false
 
         val missing = expected.filter { !verifyFile(File(dir, it.name), it.sizeBytes, "") }
 
         return missing.isEmpty()
+    }
+
+    // Скачивание произвольного списка файлов в files/models/<dir>.
+    fun downloadFiles(
+        dirName: String,
+        expected: List<ModelFile>,
+        onProgress: (Int) -> Unit,
+        onDone: (Boolean, String) -> Unit
+    ) {
+
+        if (expected.isEmpty()) {
+            onDone(false, "Не нашёл список файлов модели")
+            return
+        }
+
+        val dir = File(baseDir(), dirName)
+        if (!dir.exists() && !dir.mkdirs()) {
+            onDone(false, "Не смог создать папку модели")
+            return
+        }
+
+        Thread({
+
+            dir.listFiles(FileFilter { file -> file.name.endsWith(".part") })?.forEach { it.delete() }
+
+            val totalBytes = expected.sumOf { it.sizeBytes }
+            var doneBytes = 0L
+            val hashes = LinkedHashMap<String, String>()
+
+            for (file in expected) {
+
+                val target = File(dir, file.name)
+
+                if (verifyFile(target, file.sizeBytes, file.sha256)) {
+                    doneBytes += target.length()
+                    onProgress(if (totalBytes > 0) ((doneBytes * 100) / totalBytes).toInt() else -1)
+                    continue
+                }
+
+                val temp = File(dir, file.name + ".part")
+
+                try {
+                    val connection = (URL(file.url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 20000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                    }
+
+                    connection.connect()
+
+                    if (connection.responseCode !in 200..299) {
+                        connection.disconnect()
+                        onDone(false, "Сервер ответил ${connection.responseCode} на ${file.name}")
+                        return@Thread
+                    }
+
+                    connection.inputStream.use { input ->
+                        FileOutputStream(temp).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var written = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                written += read
+                                if (totalBytes > 0) {
+                                    onProgress(((doneBytes + written) * 100 / totalBytes).toInt())
+                                } else {
+                                    onProgress(-(written / 1024 / 1024).toInt())
+                                }
+                            }
+                        }
+                    }
+
+                    connection.disconnect()
+
+                } catch (e: Exception) {
+                    android.util.Log.w("BRAT", "скачивание ${file.name}: ${e.message ?: e.javaClass.simpleName}")
+                    temp.delete()
+                    onDone(false, "Не скачалось: ${file.name}")
+                    return@Thread
+                }
+
+                if (!temp.renameTo(target)) {
+                    temp.delete()
+                    onDone(false, "Не смог сохранить ${file.name}")
+                    return@Thread
+                }
+
+                if (!verifyFile(target, file.sizeBytes, file.sha256)) {
+                    target.delete()
+                    onDone(false, "Файл ${file.name} не прошёл проверку — скачался битым")
+                    return@Thread
+                }
+
+                // Модель проверяем ДО переключения: неподходящую не активируем.
+                val decision = SingleModel.decide(target)
+
+                if (target.name.endsWith(".onnx", ignoreCase = true)) {
+                    android.util.Log.w(
+                        "BRAT", "stt: ${target.name} — " +
+                            if (decision.supported) "подходит (${decision.kind})" else "не подойдёт: ${decision.reason}"
+                    )
+                }
+
+                hashes[file.name] = sha256Hex(target)
+                doneBytes += target.length()
+            }
+
+            try {
+                File(dir, HASH_MARKER).writeText(
+                    hashes.entries.joinToString("\n") { "${it.key} ${it.value}" } + "\n"
+                )
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "не записал sha256: ${e.message}")
+            }
+
+            onDone(true, "Модель $dirName скачана")
+
+        }, "brat-model-dl").start()
     }
 
     fun sizeText(): String {
