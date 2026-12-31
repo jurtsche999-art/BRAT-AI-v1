@@ -27,6 +27,7 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.OnlineZipformer2CtcModelConfig
 import java.io.File
 
 // Потоковое распознавание на Sherpa-ONNX (zipformer-small-ru) с hotwords.
@@ -52,9 +53,14 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
     private var recognizer: OnlineRecognizer? = null
 
-    // Offline-распознаватель (T-one / GigaAM) живёт отдельно от streaming.
+    // Offline-распознаватель (GigaAM) живёт отдельно от streaming.
     private var offlineRecognizer: OfflineRecognizer? = null
     private var offlineMode = false
+
+    // t-one — отдельный ONLINE-распознаватель: у него своя частота (8000),
+    // fp16-состояние и подкачка краёв фразы нулями.
+    private var toneRecognizer: OnlineRecognizer? = null
+    private var toneMode = false
 
     // Текущий сеанс. Поток-работник держит свой маркер: если после
     // «тап → стоп → тап за 200 мс» поднялся новый сеанс, старый поток видит
@@ -93,28 +99,99 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
     // Загрузка одиночной offline-модели (T-one / GigaAM).
     @Synchronized
-    // Загрузка одиночной offline-модели.
+    // Загрузка одиночной модели (t-one / GigaAM).
     //
-    // Тип определяется по имени файла и метаданным (проверено на архивах владельца):
-    //   t-one*.onnx   — метаданных нет вовсе → T-one CTC (tone_ctc)
-    //   gigaam*.onnx  — нет vocab_size      → через nemo_ctc sherpa делает exit(255)
-    //
-    // sherpa при неподходящем типе зовёт exit(255) — процесс умирает молча,
-    // поэтому проверяем сами и отказываем мягко.
+    // Тип решает SingleModel по метаданным ONNX (см. его комментарий):
+    //   t-one         → ONLINE t-one CTC (только там он существует; offline
+    //                   nemo_ctc требует vocab_size и зовёт exit(255))
+    //   gigaam / nemo → OFFLINE nemo_ctc (vocab_size + subsampling_factor есть)
+    //   без метаданных → мягкий отказ, sherpa не зовём (иначе молчаливая смерть)
     private fun loadOfflineModel(dir: File, model: File): Boolean {
 
         android.util.Log.w(
-            "BRAT", "stt: offline-модель ${model.name} в папке ${dir.name}"
+            "BRAT", "stt: одиночная модель ${model.name} в папке ${dir.name}"
         )
 
-        val tokens = dir.listFiles { f ->
-            f.isFile && f.name.lowercase().contains("tokens") && f.name.endsWith(".txt")
-        }?.firstOrNull()
+        val tokens = SingleModel.tokensFile(dir)
 
         if (tokens == null) {
             android.util.Log.w("BRAT", "Модель не подошла: нет tokens*.txt")
             return false
         }
+
+        val keys = ModelOnnx.keys(model)
+
+        android.util.Log.w(
+            "BRAT", "stt: метаданные модели: " +
+                (if (keys.isEmpty()) "нет" else keys.sorted().joinToString(", "))
+        )
+
+        val decision = SingleModel.decide(keys)
+
+        if (!decision.supported) {
+            android.util.Log.w("BRAT", "Модель не подошла: " + decision.reason)
+            return false
+        }
+
+        return when (decision.kind) {
+            SingleModel.Kind.TONE_ONLINE -> loadToneOnline(dir, model, tokens)
+            SingleModel.Kind.NEMO_OFFLINE -> loadNemoOffline(tokens, model)
+            SingleModel.Kind.UNSUPPORTED -> false
+        }
+    }
+
+    // t-one: streaming-распознаватель с fp16-состоянием (online-t-one-ctc-model.cc).
+    // Отдельный экземпляр OnlineRecognizer, чтобы zipformer не мешал.
+    @Synchronized
+    private fun loadToneOnline(dir: File, model: File, tokens: File): Boolean {
+
+        val sampleRate = sampleRateFromMetadata(model)
+
+        toneRecognizer = try {
+            val config = OnlineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate, 80, 0.0f),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(),
+                    paraformer = OnlineParaformerModelConfig(),
+                    zipformer2Ctc = OnlineZipformer2CtcModelConfig(),
+                    neMoCtc = OnlineNeMoCtcModelConfig(),
+                    t_one_ctc = OnlineToneCtcModelConfig(model = model.absolutePath),
+                    tokens = tokens.absolutePath,
+                    numThreads = 2,
+                    debug = true,
+                    // t_one_ctc есть в списке типов только у online-распознавателя
+                    // (online-model-config.cc: t_one_ctc.Register) — задаём, чтобы
+                    // sherpa не определяла тип по файлу и не звала exit(255).
+                    modelType = "t_one_ctc",
+                    modelingUnit = "cjkchar",
+                    bpeVocab = ""
+                ),
+                endpointConfig = endpointConfig(),
+                enableEndpoint = true,
+                decodingMethod = "greedy_search"
+            )
+            // assetManager = null → файлы читаются с диска
+            OnlineRecognizer(config = config)
+        } catch (e: Throwable) {
+            android.util.Log.w("BRAT", "Модель не подошла: t-one ${e.message}")
+            null
+        }
+
+        toneMode = toneRecognizer != null
+
+        if (!toneMode) {
+            android.util.Log.w("BRAT", "Модель не подошла: t-one не открылась")
+        } else {
+            android.util.Log.w("BRAT", "stt: t-one онлайн поднят, sample_rate=$sampleRate")
+        }
+
+        return toneMode
+    }
+
+    // GigaAM через offline nemo_ctc: vocab_size и subsampling_factor прочитаны
+    // заранее, поэтому sherpa exit(255) не сделает.
+    @Synchronized
+    private fun loadNemoOffline(tokens: File, model: File): Boolean {
 
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(SAMPLE_RATE, 80, 0.0f),
@@ -124,15 +201,12 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 whisper = com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig(),
                 fireRedAsr = com.k2fsa.sherpa.onnx.OfflineFireRedAsrModelConfig(),
                 moonshine = com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig(),
-                // Путь к модели ОБЯЗАТЕЛЕН: пустой конфиг давал «Please provide a model»
-                // и sherpa убивала процесс через exit(255).
+                // Путь к модели ОБЯЗАТЕЛЕН: пустой конфиг давал «Please provide a model».
                 nemo = OfflineNemoEncDecCtcModelConfig(model = model.absolutePath),
                 senseVoice = com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig(),
                 tokens = tokens.absolutePath,
                 numThreads = 2,
                 debug = false,
-                // tone_ctc существует только в online-распознавателе; в offline
-                // список типов другой — sherpa сам определит тип по модели.
                 modelType = "nemo_ctc"
             ),
             decodingMethod = "greedy_search"
@@ -150,20 +224,167 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         if (offlineRecognizer == null) {
             android.util.Log.w("BRAT", "Модель не подошла: ${model.name} не открылась")
+        } else {
+            android.util.Log.w("BRAT", "stt: gigaam/nemo offline поднята")
         }
 
         return offlineMode
     }
 
+    // Частота из метаданных t-one (в официальной модели 8000, а не 16000).
+    // Микрофон отдаёт 16000: частоту передаём и в FeatureConfig, и в acceptWaveform —
+    // sherpa ресемплит сама.
+    private fun sampleRateFromMetadata(model: File): Int {
+
+        val value = ModelOnnx.value(model, ModelOnnx.KEY_SAMPLE_RATE).trim().toIntOrNull() ?: 0
+        return if (value in 4000..48000) value else 8000
+    }
+
+    // t-one: streaming CTC, fp16-состояние. Перед речью sherpa ждёт 300 мс нулей,
+    // после речи — 600 мс и прокрутку декодера до конца
+    // (пример sherpa: StreamingDecodeFileToneCtc.java).
+    @SuppressLint("MissingPermission")
+    private fun startListeningTone(
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+
+        val engine = toneRecognizer ?: run {
+            onError("движок распознавания не поднялся")
+            return
+        }
+
+        val modelFile = SingleModel.singleOnnx(modelDir)
+        val sampleRate = if (modelFile != null) sampleRateFromMetadata(modelFile) else 8000
+
+        val minBuffer = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+
+        if (minBuffer <= 0) {
+            onError("микрофон недоступен")
+            return
+        }
+
+        val bufferSize = minBuffer * 2
+
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                bufferSize
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "AudioRecord: ${e.message}")
+            onError("микрофон недоступен")
+            return
+        }
+
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            onError("микрофон занят")
+            return
+        }
+
+        val sessionStream = try {
+            engine.createStream()
+        } catch (e: Throwable) {
+            android.util.Log.w("BRAT", "createStream t-one: ${e.message}")
+            record.release()
+            onError("распознаватель не открылся")
+            return
+        }
+
+        // Левый край: 300 мс тишины, иначе первый кадр теряется.
+        sessionStream.acceptWaveform(SingleModel.toneLeftPadding(sampleRate), sampleRate)
+
+        val token = Any()
+        session = token
+        recorder = record
+        running = true
+
+        worker = Thread({
+
+            var lastPartialAt = 0L
+            var delivered = ""
+            val samples = ShortArray(bufferSize / 2)
+
+            try {
+                record.startRecording()
+
+                while (running && session === token) {
+
+                    val read = record.read(samples, 0, samples.size)
+                    if (read <= 0) {
+                        Thread.sleep(10)
+                        continue
+                    }
+
+                    val floats = FloatArray(read) { samples[it] / 32768.0f }
+                    sessionStream.acceptWaveform(floats, SAMPLE_RATE)
+
+                    while (engine.isReady(sessionStream)) {
+                        engine.decode(sessionStream)
+                    }
+
+                    val text = engine.getResult(sessionStream).text
+
+                    if (text.isNotBlank() && text != delivered) {
+                        val now = System.currentTimeMillis()
+                        if (now - lastPartialAt >= PARTIAL_INTERVAL_MS) {
+                            lastPartialAt = now
+                            delivered = text
+                            onPartial(text.trim())
+                        }
+                    }
+                }
+
+                // Правый край: 600 мс нулей и прокрутка декодера до конца.
+                sessionStream.acceptWaveform(SingleModel.toneRightPadding(sampleRate), sampleRate)
+
+                while (engine.isReady(sessionStream)) {
+                    engine.decode(sessionStream)
+                }
+
+                val tail = engine.getResult(sessionStream).text.trim()
+
+                if (tail.isNotEmpty() && tail != delivered) {
+                    onFinal(tail)
+                }
+                // Пустой результат — не ошибка: приложение само скажет «не расслышал»,
+                // а пометка «распознавание прервалось» путала владельца.
+
+            } catch (e: Exception) {
+                android.util.Log.w("BRAT", "t-one: ${e.message}")
+                onError("распознавание прервалось")
+            } finally {
+                runCatching { record.stop() }
+                runCatching { record.release() }
+                sessionStream.release()
+                if (session === token) {
+                    session = null
+                    running = false
+                }
+            }
+        }, "brat-sherpa-tone")
+
+        worker?.start()
+    }
+
     // Движок уже поднят (можно слушать без ожидания).
-    fun isLoaded(): Boolean = recognizer != null || offlineRecognizer != null
+    fun isLoaded(): Boolean = recognizer != null || offlineRecognizer != null || toneRecognizer != null
 
     // Готовит движок (блокирует на время создания onnx-сессии, 1–3 с).
     // Для экранов, где UI готов подождать; для старта Activity — loadModelAsync.
     @Synchronized
     fun loadModel(): Boolean {
 
-        if (recognizer != null) return true
+        if (isLoaded()) return true
         if (released) return false
         if (!isAvailable()) return false
 
@@ -182,9 +403,8 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         val bpeVocab = bpeVocabFile()
         val useHotwords = bpeVocab.isFile
 
-        // Одиночный onnx (T-one / GigaAM) — OFFLINE-модель (NeMo EncDec CTC).
-        // Раньше её гнали через OnlineRecognizer, и sherpa делала _Exit(-1):
-        // приложение вылетало молча. Здесь — отдельный offline-распознаватель.
+        // Одиночный onnx (t-one / GigaAM): тип решает SingleModel по метаданным —
+        // t-one только в streaming-распознавателе, gigaam в offline nemo_ctc.
         val single = ModelZip.singleOnnx(dir)
 
         if (single != null && !File(dir, "encoder.onnx").isFile) {
@@ -312,6 +532,10 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         offlineRecognizer?.release()
         offlineRecognizer = null
         offlineMode = false
+
+        toneRecognizer?.release()
+        toneRecognizer = null
+        toneMode = false
     }
 
     @SuppressLint("MissingPermission")
@@ -323,12 +547,18 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         if (running) return
 
-        if (!loadModel()) {
+        if (loadModel()) {
+            // t-one поднимается отдельной веткой: свой распознаватель, частота и паддинги.
+            if (toneMode) {
+                startListeningTone(onPartial, onFinal, onError)
+                return
+            }
+        } else {
             onError(if (isAvailable()) "движок распознавания не поднялся" else "локальная модель не скачана")
             return
         }
 
-        // Offline-модель (T-one / GigaAM): пишем звук и распознаём по остановке.
+        // Offline-модель (GigaAM): пишем звук и распознаём по остановке.
         if (offlineMode) {
             startListeningOffline(onPartial, onFinal, onError)
             return

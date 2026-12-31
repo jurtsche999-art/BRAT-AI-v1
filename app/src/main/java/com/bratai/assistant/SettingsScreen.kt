@@ -1003,14 +1003,18 @@ class SettingsScreen : Activity() {
                 refreshAbout()
 
                 if (ok) {
-                    // Поднимаем новую модель сразу: иначе до перезапуска приложения
-                    // работала старая сессия (или её не было вовсе).
+                    // Поднимаем новую модель сразу в ФОНЕ: onnx-сессия создаётся
+                    // 1–3 с, и на главном потоке экран замирал («не поднялась» без причины).
                     sherpaEngine?.releaseModel()
 
-                    if (sherpaEngine?.loadModel() == true) {
-                        statusView.text = message + " — готова к работе"
-                    } else {
-                        statusView.text = message + " — не поднялась, смотри лог"
+                    sherpaEngine?.loadModelAsync { ready ->
+                        runOnUiThread {
+                            statusView.text = if (ready) {
+                                message + " — готова к работе"
+                            } else {
+                                message + " — не поднялась, смотри лог"
+                            }
+                        }
                     }
                 }
             }
