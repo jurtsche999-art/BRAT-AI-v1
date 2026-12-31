@@ -82,7 +82,7 @@ object ModelOnnx {
                 continue
             }
 
-            val keys = entriesFrom(bytes, block.first, block.second)
+            val keys = entriesWithValues(bytes, block.first, block.second).map { it.first }
             if (keys.isEmpty()) {
                 index++
                 continue

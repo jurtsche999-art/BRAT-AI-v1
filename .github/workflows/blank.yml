@@ -25,6 +25,9 @@ jobs:
           python3 tools/gen_commands.py
           python3 tools/gen_hotwords.py
 
+      - name: Fetch sherpa-onnx AAR (1.12.13 — t-one в online-распознавателе)
+        run: sh tools/fetch_sherpa.sh app/libs
+
       - name: Fetch Piper voice (Dmitri)
         run: sh tools/fetch_piper.sh
 
