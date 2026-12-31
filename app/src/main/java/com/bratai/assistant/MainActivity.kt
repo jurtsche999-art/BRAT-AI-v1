@@ -513,7 +513,15 @@ class MainActivity : Activity() {
         // Модель Sherpa уже скачана — поднимаем движок в фоне: onnx-сессия
         // создаётся 1–3 с, и на главном потоке это был белый экран при старте.
         if (sherpaModels.isModelReady()) {
-            sherpaEngine.loadModelAsync { }
+            sherpaEngine.loadModelAsync { ready ->
+                if (!ready && sherpaModels.activeDirName() != "zipformer-ru") {
+                    // Своя модель не подошла — возвращаемся на встроенную,
+                    // чтобы распознавание продолжало работать.
+                    android.util.Log.w("BRAT", "stt: своя модель не поднялась — откат на zipformer-ru")
+                    sherpaModels.resetToBuiltIn()
+                    sherpaEngine.loadModelAsync { }
+                }
+            }
         }
 
         // Q/A-память: отдельный файл, сид при первом запуске версии.

@@ -22,6 +22,7 @@ import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineStream
+import com.bratai.assistant.speech.sherpa.ModelOnnx
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineStream
@@ -92,7 +93,32 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
     // Загрузка одиночной offline-модели (T-one / GigaAM).
     @Synchronized
+    // Загрузка одиночной offline-модели.
+    //
+    // Тип определяется по имени файла и метаданным (проверено на архивах владельца):
+    //   t-one*.onnx   — метаданных нет вовсе → T-one CTC (tone_ctc)
+    //   gigaam*.onnx  — нет vocab_size      → через nemo_ctc sherpa делает exit(255)
+    //
+    // sherpa при неподходящем типе зовёт exit(255) — процесс умирает молча,
+    // поэтому проверяем сами и отказываем мягко.
     private fun loadOfflineModel(dir: File, model: File): Boolean {
+
+        val name = model.name.lowercase()
+
+        val isTone = name.startsWith("t-one") || name.startsWith("tone")
+
+        android.util.Log.w(
+            "BRAT", "stt: offline-модель ${model.name} в папке ${dir.name}, тип=" +
+                if (isTone) "tone_ctc" else "nemo_ctc"
+        )
+
+        if (!isTone && !ModelOnnx.metadataHas(model, "vocab_size")) {
+            android.util.Log.w(
+                "BRAT",
+                "stt: у ${model.name} нет vocab_size — nemo_ctc не подойдёт, модель пропущена"
+            )
+            return false
+        }
 
         val tokens = dir.listFiles { f ->
             f.isFile && f.name.lowercase().contains("tokens") && f.name.endsWith(".txt")
@@ -111,12 +137,13 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
                 whisper = com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig(),
                 fireRedAsr = com.k2fsa.sherpa.onnx.OfflineFireRedAsrModelConfig(),
                 moonshine = com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig(),
-                nemo = OfflineNemoEncDecCtcModelConfig(model = model.absolutePath),
+                // T-one в nemo-конфиг не подходит (нет словаря в метаданных).
+                nemo = OfflineNemoEncDecCtcModelConfig(),
                 senseVoice = com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig(),
                 tokens = tokens.absolutePath,
                 numThreads = 2,
                 debug = false,
-                modelType = "nemo_ctc"
+                modelType = if (isTone) "tone_ctc" else "nemo_ctc"
             ),
             decodingMethod = "greedy_search"
         )
@@ -151,6 +178,11 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         if (!isAvailable()) return false
 
         val dir = modelDir
+
+        android.util.Log.w(
+            "BRAT", "stt: папка=${dir.name}, файлы=" +
+                (dir.listFiles()?.filter { it.isFile }?.map { it.name } ?: emptyList()).toString()
+        )
 
         // hotwords кодируются BPE-кусками tokens.txt: без modeling_unit="bpe" и
         // словаря sherpa делает _Exit(-1). simple-sentencepiece ждёт ТЕКСТОВЫЙ

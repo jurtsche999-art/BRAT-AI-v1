@@ -92,6 +92,12 @@ class SherpaModelManager(private val context: Context) {
 
     fun activeDirName(): String = settings.getString(KEY_ACTIVE_DIR, null)?.takeIf { it.isNotBlank() } ?: DIR_NAME
 
+    // Откат на стандартную модель: если своя не поднялась, приложение должно
+    // продолжать работать, а не молчать.
+    fun resetToBuiltIn() {
+        settings.edit().remove(KEY_ACTIVE_DIR).apply()
+    }
+
     fun modelDir(): File = File(baseDir(), activeDirName())
 
     // Переключение на другую установленную модель (папка внутри models/).
