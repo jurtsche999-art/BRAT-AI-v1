@@ -97,8 +97,10 @@ object ModelOnnx {
 
             val domain = domains.joinToString(",")
 
-            if (versions in 1..MAX_OPSET_VERSION &&
-                (domain != "ai.onnx.ml" || versions <= MAX_ML_OPSET)
+            val known = domain.isEmpty() || domain == "ai.onnx" || domain == "ai.onnx.ml"
+
+            if ((known && versions in 1..MAX_OPSET_VERSION) ||
+                (!known && versions in 1..MAX_ML_OPSET && domain.length > 3)
             ) {
                 result.add(Opsets(domain.ifBlank { "ai.onnx" }, versions))
             }
