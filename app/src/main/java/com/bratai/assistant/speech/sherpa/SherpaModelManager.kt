@@ -134,12 +134,19 @@ class SherpaModelManager(private val context: Context) {
                     listZipNames(java.util.zip.ZipInputStream(input))
                 } ?: emptyList()
 
+                android.util.Log.w("BRAT", "zip: файлов внутри ${names.size}: ${names.take(6)}")
+
                 if (names.isEmpty()) {
                     onDone(false, "Архив повреждён")
                     return@Thread
                 }
 
                 val plan = ModelZip.plan(uri.lastPathSegment ?: "model", names)
+
+                android.util.Log.w(
+                    "BRAT", "zip: формат=${plan.format} папка=${plan.folderName} " +
+                        "файлы=${plan.fileNames} ошибка=${plan.error}"
+                )
 
                 if (!plan.ok) {
                     onDone(false, plan.error ?: "Формат не понял")
@@ -182,6 +189,11 @@ class SherpaModelManager(private val context: Context) {
                 }
 
                 selectDir(plan.folderName)
+
+                android.util.Log.w(
+                    "BRAT", "zip: установлено в ${target.absolutePath}, файлов ${target.listFiles()?.size}, " +
+                        "isModelDir=${isModelDir(target)}"
+                )
 
                 val kindText = when (plan.format) {
                     ModelZip.Format.ZIPFORMER -> "zipformer"

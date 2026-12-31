@@ -1003,8 +1003,15 @@ class SettingsScreen : Activity() {
                 refreshAbout()
 
                 if (ok) {
-                    // Новая модель поднимется при следующем тапе по кнопке.
+                    // Поднимаем новую модель сразу: иначе до перезапуска приложения
+                    // работала старая сессия (или её не было вовсе).
                     sherpaEngine?.releaseModel()
+
+                    if (sherpaEngine?.loadModel() == true) {
+                        statusView.text = message + " — готова к работе"
+                    } else {
+                        statusView.text = message + " — не поднялась, смотри лог"
+                    }
                 }
             }
         }
