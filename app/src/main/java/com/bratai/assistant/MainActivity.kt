@@ -44,8 +44,6 @@ import com.bratai.assistant.notifications.NotificationStore
 import com.bratai.assistant.speech.AndroidTtsEngine
 import com.bratai.assistant.speech.TtsEngine
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
-import com.bratai.assistant.speech.sherpa.SherpaModelManager
-import com.bratai.assistant.speech.sherpa.SingleModel
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
@@ -68,7 +66,6 @@ import com.bratai.assistant.query.SearchOffer
 class MainActivity : Activity() {
 
     private lateinit var sherpaEngine: SherpaRecognizerEngine
-    private lateinit var sherpaModels: SherpaModelManager
     private lateinit var appIndex: AppIndex
     private lateinit var llmModels: LlmModelManager
     private lateinit var llmEngine: LlamaEngine
@@ -335,7 +332,6 @@ class MainActivity : Activity() {
         longTermMemory = LongTermMemory(SharedPreferencesFactStorage(this))
         understandingLog = UnderstandingLog(SharedPreferencesLogStorage(this))
 
-        sherpaModels = SherpaModelManager(this)
         // Движок один на приложение: экраны «Голос» и «Проверка понимания» берут его же,
         // а не поднимают вторую onnx-сессию в памяти.
         sherpaEngine = SpeechEngines.recognizer(this)
@@ -515,20 +511,10 @@ class MainActivity : Activity() {
         // Уведомления: объяснение при первом запуске после обновления.
         maybeShowNotificationExplanation()
 
-        // Модель Sherpa уже скачана — поднимаем движок в фоне: onnx-сессия
-        // создаётся 1–3 с, и на главном потоке это был белый экран при старте.
-        if (sherpaModels.isModelReady()) {
-            sherpaEngine.loadModelAsync { ready ->
-                if (!ready && sherpaModels.activeDirName() != "zipformer-ru" &&
-                    sherpaModels.isBuiltInReady()
-                ) {
-                    // Своя модель не подошла — возвращаемся на встроенную,
-                    // чтобы распознавание продолжало работать.
-                    android.util.Log.w("BRAT", "stt: своя модель не поднялась — откат на zipformer-ru")
-                    sherpaModels.resetToBuiltIn()
-                    sherpaEngine.loadModelAsync { }
-                }
-            }
+        // Вшитая модель GigaAM: распаковка из assets и подъём — только в фоне.
+        // На главном потоке это белый экран и ANR (задание 01.01.27).
+        if (sherpaEngine.isAvailable()) {
+            sherpaEngine.loadModelAsync { }
         }
 
         // Q/A-память: отдельный файл, сид при первом запуске версии.
@@ -1690,77 +1676,43 @@ class MainActivity : Activity() {
             return
         }
 
-        // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
-        if (!sherpaModels.isModelReady()) {
-            val dir = sherpaModels.activeDirName()
-            val file = java.io.File(sherpaModels.modelDir(), "model.onnx")
-            val why = if (file.isFile) SingleModel.decide(file).reason else "нет файлов модели"
-            android.util.Log.w("BRAT", "stt: модель $dir не готова — $why")
-            status.text = "Нужна модель распознавания — экран настроек, шестерёнка справа"
-            chatFeed.add(false, "Модель «$dir» не готова: $why")
+        // Модель одна и вшита: GigaAM-v3 (offline nemo_ctc). Выбора и скачивания нет.
+        if (!sherpaEngine.isAvailable()) {
+            android.util.Log.w("BRAT", "stt: модели нет (" + sherpaEngine.modelPath() + ")")
+            chatFeed.add(false, "Модель не загружена")
             mainScreen.setLines(chatFeed.all())
+            status.text = "Модель не загружена"
             mainScreen.setOrb(OrbState.IDLE)
             return
         }
 
-        // Модель на месте. Если папка с «своей» моделью не подходит (opset, нет файлов,
-        // недокачана) — возвращаемся на zipformer, но ТОЛЬКО если он сам на месте.
-        // Иначе писали «поворот на zipformer» в пустую папку и снова молчали.
-        if (!sherpaModels.isModelReady() &&
-            sherpaModels.activeDirName() != SherpaModelManager.DIR_NAME
-        ) {
-            if (sherpaModels.isBuiltInReady()) {
-                android.util.Log.w("BRAT", "stt: своя модель не готова — возвращаю zipformer-ru")
-                sherpaModels.resetToBuiltIn()
-                sherpaEngine.releaseModel()
-                chatFeed.add(
-                    false,
-                    "Своя модель не подошла — включил встроенную zipformer. Детали в журнале."
-                )
-            } else {
-                android.util.Log.w(
-                    "BRAT", "stt: своя модель не готова и zipformer нет — нужна загрузка модели"
-                )
-                chatFeed.add(
-                    false,
-                    "Модель не подошла и zipformer не скачан — скачай модель " +
-                        "(Настройки → Скачать) или выбери модель в списке."
-                )
-                mainScreen.setLines(chatFeed.all())
-                mainScreen.setOrb(OrbState.IDLE)
-                return
-            }
-            mainScreen.setLines(chatFeed.all())
-        }
-
-        // Модель на месте, а движок ещё поднимается (старт приложения / первый тап):
-        // ждём в фоне и стартуем сами — на главном потоке сессию не создаём.
+        // Загрузка — только в фоне; тап во время загрузки игнорируется (ANR недопустим).
         if (!sherpaEngine.isLoaded()) {
 
-            if (engineLoading) return
+            if (sherpaEngine.isLoading()) return
 
             engineLoading = true
-            status.text = "Поднимаю движок распознавания..."
+            status.text = "Загружаю модель (305 МБ)…"
 
-            // Большая модель: предупреждаем в ленте, чтобы не тыкали кнопку (задание 01.01.27).
-            val modelMb = sherpaModels.modelDir()
-                .listFiles()?.filter { it.isFile && it.name.endsWith(".onnx", true) }
-                ?.sumOf { it.length() }?.div(1024 * 1024) ?: 0L
-
-            if (modelMb > 200) {
-                chatFeed.add(false, "Загружаю модель ($modelMb МБ), это может занять несколько секунд")
-                mainScreen.setLines(chatFeed.all())
-            }
+            // Статус по времени: каждые 2 с «Загружаю модель (305 МБ)… N с».
+            val startedAt = System.currentTimeMillis()
+            val ticker = Thread {
+                while (engineLoading) {
+                    Thread.sleep(2000)
+                    val seconds = (System.currentTimeMillis() - startedAt) / 1000
+                    UiCall.call(this) ui@{ status.text = "Загружаю модель (305 МБ)… $seconds с" }
+                }
+            }.apply { isDaemon = true; start() }
 
             sherpaEngine.loadModelAsync { ready ->
                 UiCall.call(this) ui@{
                     engineLoading = false
-                    if (!sherpaModels.isModelReady()) return@ui
-
                     if (ready) {
                         startListening()
                     } else {
-                        status.text = "Движок распознавания не поднялся — экран настроек"
+                        status.text = sherpaEngine.loadError().ifEmpty { "Модель не загрузилась" }
+                        chatFeed.add(false, status.text.toString())
+                        mainScreen.setLines(chatFeed.all())
                         mainScreen.setOrb(OrbState.IDLE)
                     }
                 }

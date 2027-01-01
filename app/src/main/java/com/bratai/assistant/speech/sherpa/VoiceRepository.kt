@@ -77,7 +77,8 @@ class VoiceRepository(private val context: Context) {
             return emptyList()
         }
 
-        return parseVoices(json)
+        // Задание 01.01.27: только вшитый голос — скачивания голосов нет.
+        return parseVoices(json).filter { it.bundled }
     }
 
     fun voice(id: String): PiperVoice? = voices().firstOrNull { it.id == id }

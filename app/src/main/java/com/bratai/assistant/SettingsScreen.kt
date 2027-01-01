@@ -15,12 +15,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.llm.LlmModelManager
-import com.bratai.assistant.speech.sherpa.ExtraModels
-import com.bratai.assistant.speech.sherpa.ModelStatus
+import com.bratai.assistant.speech.sherpa.GigaDownloader
+import com.bratai.assistant.speech.sherpa.GigaModel
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
-import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
-import com.bratai.assistant.speech.sherpa.SingleModel
 import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
 import com.bratai.assistant.ui.components.AccentButton
@@ -44,15 +42,15 @@ class SettingsScreen : Activity() {
 
     private val sections = ArrayList<Section>()
 
-    private lateinit var modelManager: SherpaModelManager
 
     private var sherpaEngine: SherpaRecognizerEngine? = null
 
+    // Один флаг скачивания: повторное нажатие не запускает второе.
+    private var downloading = false
+
     private lateinit var statusView: TextView
-    private lateinit var modelButton: AccentButton
     private lateinit var modelSubtitle: TextView
 
-    private var compareBox: LinearLayout? = null
     private lateinit var voiceSegment: SegmentedControl
 
     private lateinit var voiceRepository: VoiceRepository
@@ -62,9 +60,6 @@ class SettingsScreen : Activity() {
     private lateinit var piperTts: PiperTtsEngine
 
     private lateinit var voiceCard: LinearLayout
-
-    // Строки «скачать» для голосов, которых ещё нет (Ирина, Руслан, Денис).
-    private lateinit var pendingVoices: LinearLayout
 
     private lateinit var llmModels: LlmModelManager
 
@@ -80,7 +75,6 @@ class SettingsScreen : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        modelManager = SherpaModelManager(this)
         llmModels = LlmModelManager(this)
         voiceRepository = VoiceRepository(this)
         piperTts = SpeechEngines.piper(this)
@@ -289,327 +283,51 @@ class SettingsScreen : Activity() {
 
         val voicesRow = row()
 
-        voiceSegment = SegmentedControl(this, emptyList()).apply {
-            onSelected = { index -> onVoiceSelected(index) }
-        }
+        voiceSegment = SegmentedControl(this, emptyList())
 
         voicesRow.addView(voiceSegment)
 
-        voicesRow.addView(
-            AccentButton(this, "Скачать").apply { onTap = { onVoiceDownload() } }
-        )
-
         body.addView(voicesRow)
 
-        // Строки скачивания для голосов, которых нет.
-        pendingVoices = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(pendingVoices)
+        body.addView(
+            AccentButton(this, "Прослушать").apply { onTap = { piperTts.speak("Проверка голоса") } }
+        )
 
         body.addView(
-            hint(
-                "Голос — Piper VITS, работает офлайн. Дмитрий идёт в комплекте, " +
-                    "Ирина, Руслан и Денис докачиваются отдельно (по ~63 МБ)."
-            )
+            hint("Голос — Piper VITS с Дмитрием, работает офлайн. Других голосов в сборке нет.")
         )
     }
 
-    // --- 2. Модель распознавания ---
-
+    // --- 2. Модель ---
+    //
+    // Задание 01.01.27: одна модель — GigaAM-v3, скачивается по кнопке.
+    // В разделе ровно две вещи: статус и одна кнопка (Скачать / Удалить).
+    // Никаких zip, выбора, списков и сравнения моделей.
     private fun buildModelSection(body: LinearLayout) {
 
-        val modelRow = row()
+        val row = row()
 
         modelSubtitle = TextView(this).apply {
             textSize = 13f
             setTextColor(Theme.TEXT_SECONDARY)
         }
 
-        modelRow.addView(
+        row.addView(
             modelSubtitle,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
         modelButton = AccentButton(this, "Скачать").apply { onTap = { onModelButton() } }
 
-        modelRow.addView(modelButton)
-
-        body.addView(modelRow)
-
-        val importRow = row()
-
-        importRow.addView(
-            TextView(this).apply {
-                text = "Установить из файла"
-                textSize = 14f
-                setTextColor(Theme.TEXT)
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-
-        importRow.addView(
-            AccentButton(this, "Выбрать").apply { onTap = { pickModelFile() } }
-        )
-
-        body.addView(importRow)
-
-        // Переключение между установленными моделями (APK-модель и свои из zip).
-        val switchRow = row()
-
-        switchRow.addView(
-            TextView(this).apply {
-                text = "Своя модель"
-                textSize = 14f
-                setTextColor(Theme.TEXT)
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-
-        switchRow.addView(
-            AccentButton(this, "Переключиться").apply { onTap = { onSwitchModel() } }
-        )
-
-        body.addView(switchRow)
+        row.addView(modelButton)
+        body.addView(row)
 
         body.addView(
             hint(
-                "«Скачать» — zipformer-small-ru (~95 МБ) с сервера. «Выбрать» — один zip: " +
-                    "encoder/decoder/joiner + tokens.txt, или один .onnx + tokens.txt " +
-                    "(t-one, gigaam) — формат определяется по содержимому."
+                "GigaAM-v3 (int8, ~305 МБ): распознаёт офлайн, hotwords не нужны. " +
+                    "Скачивается один раз, файлы проверяются по размеру и хэшу."
             )
         )
-
-        buildCompareSection(body)
-    }
-
-    // Состояние моделей распознавания — одна таблица, без «включено/не включено» гаданий.
-    //
-    // Раньше строки были невнятные: «tone (137 МБ, streaming) ✓» без объяснения,
-    // что именно скачано и что из выбранного не работает. Теперь для каждой модели:
-    // что это, сколько на диске, готова ли и одна кнопка действия.
-    private fun buildCompareSection(body: LinearLayout) {
-
-        compareBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        body.addView(compareBox)
-
-        refreshCompareSection()
-    }
-
-    private fun refreshCompareSection() {
-
-        val box = compareBox ?: return
-        box.removeAllViews()
-
-        box.addView(
-            TextView(this).apply {
-                text = "Модели распознавания: что скачано и что включено"
-                textSize = 14f
-                setTextColor(Theme.TEXT)
-                setPadding(0, dp(10f), 0, dp(4f))
-            }
-        )
-
-        val items = ModelStatus.items(modelManager)
-
-        for (item in items) {
-
-            box.addView(
-                TextView(this).apply {
-                    // Для сломанной модели пишем причину: opset, нет tokens, недокачка.
-                    val reason = if (item.ready == ModelStatus.Ready.BROKEN) {
-                        val model = java.io.File(modelManager.baseDir(), item.dir + "/model.onnx")
-                        if (model.isFile) SingleModel.decide(model).reason else "нет файлов модели"
-                    } else ""
-                    text = ModelStatus.line(item, reason)
-                    textSize = 13f
-                    setTextColor(
-                        when (item.ready) {
-                            ModelStatus.Ready.READY -> Theme.TEXT
-                            ModelStatus.Ready.MISSING -> Theme.TEXT_SECONDARY
-                            ModelStatus.Ready.BROKEN -> ERROR_COLOR
-                        }
-                    )
-                }
-            )
-
-            val row = row()
-
-            row.addView(
-                TextView(this).apply {
-                    text = "${item.dir} · ${item.kind} · ${item.sizeMb} МБ"
-                    textSize = 12.5f
-                    setTextColor(Theme.TEXT_SECONDARY)
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
-
-            val label = ModelStatus.action(item)
-
-            row.addView(
-                AccentButton(this, label).apply {
-                    // «Включена» — не кнопка: активную модель показываем серым.
-                    if (item.active && item.ready == ModelStatus.Ready.READY) {
-                        alpha = 0.5f
-                        isClickable = false
-                    } else {
-                        onTap = { onModelAction(item) }
-                    }
-                }
-            )
-
-            box.addView(row)
-        }
-
-        box.addView(
-            AccentButton(this, "← Вернуться на zipformer").apply {
-                onTap = { selectModel(SherpaModelManager.DIR_NAME) }
-            }
-        )
-
-        box.addView(
-            hint(
-                "Переключение — одним тапом, модели лежат рядом и не удаляются. " +
-                    "Модели без файлов серые: сначала «Скачать». " +
-                    "В журнале после каждой фразы — «stt: время распознавания» для сравнения."
-            )
-        )
-    }
-
-    // Действие по строке модели: скачать / скачать заново / включить.
-    private fun onModelAction(item: ModelStatus.Item) {
-
-        if (item.ready != ModelStatus.Ready.READY) {
-            downloadDir(item)
-            return
-        }
-
-        if (!item.active) selectModel(item.dir)
-    }
-
-    // Скачивание модели по её папке: zipformer — из model_urls.json, остальные —
-    // из models_extra.json, неизвестные — скачивание «своей» папки не поддерживаем.
-    private fun downloadDir(item: ModelStatus.Item) {
-
-        if (item.dir == SherpaModelManager.DIR_NAME) {
-            onModelButton()
-            return
-        }
-
-        val extra = modelManager.extraModels().firstOrNull { it.dir == item.dir }
-
-        if (extra == null) {
-            statusView.text = "Папку «${item.dir}» не знаю — выбери её через «Выбрать» (zip)"
-            return
-        }
-
-        downloadExtraModel(extra)
-    }
-
-    // Переключение активной модели и перезапуск движка.
-    //
-    // Правило: активной и «готовой» модель становится ТОЛЬКО если её файлы прошли
-    // проверку (размер + SHA-256 из списка, для одиночного onnx ещё opset и
-    // метаданные). Иначе выбор не сохраняем — иначе приложение запоминало пустую
-    // папку и на кнопке разговора писалось «нет файлов модели».
-    private fun selectModel(dir: String) {
-
-        val expected = if (dir == SherpaModelManager.DIR_NAME) {
-            modelManager.files(SherpaModelManager.DIR_NAME)
-        } else {
-            modelManager.extraModels().firstOrNull { it.dir == dir }?.files.orEmpty()
-        }
-
-        val modelFile = java.io.File(modelManager.modelDir(), "model.onnx")
-
-        if (dir != SherpaModelManager.DIR_NAME && expected.isEmpty() && !modelFile.isFile) {
-            statusView.text = "Модель «$dir» ещё не скачана — сначала «Скачать»"
-            return
-        }
-
-        modelManager.selectDir(dir)
-
-        val engine = SpeechEngines.recognizer(this)
-        sherpaEngine = engine
-        engine.releaseModel()
-
-        statusView.text = "Модель: $dir"
-
-        if (modelFile.isFile) {
-            val decision = SingleModel.decide(modelFile)
-            if (!decision.supported) {
-                statusView.text = "Модель: $dir — не подойдёт: ${decision.reason}"
-                android.util.Log.w("BRAT", "stt: выбран ${dir}, ${decision.reason}")
-                refreshModelRow()
-                return
-            }
-        }
-
-        engine.loadModelAsync { ready ->
-            runOnUiThread {
-                statusView.text = when {
-                    ready -> "Модель: $dir — готова"
-                    !modelManager.isModelReady() -> "Модель: $dir — файлы не проверены (скачай заново)"
-                    else -> "Модель: $dir — не поднялась, смотри лог"
-                }
-            }
-        }
-
-        refreshModelRow()
-        refreshAbout()
-    }
-
-    // Скачивание t-one / gigaam из assets/models_extra.json.
-    private fun downloadExtraModel(entry: ExtraModels.Entry) {
-
-        statusView.text = "Скачиваю ${entry.key}: 0%"
-
-        modelManager.downloadExtra(
-            entry.key,
-            onProgress = { percent ->
-                runOnUiThread {
-                    val text = if (percent >= 0) "${entry.key}: $percent%" else "${entry.key}: ${-percent} МБ"
-                    statusView.text = text
-                    modelSubtitle.text = text + " · модель распознавания"
-                }
-            },
-            onDone = { ok, message ->
-                runOnUiThread {
-                    refreshModelRow()
-                    refreshAbout()
-                    refreshCompareSection()
-                    if (!ok) {
-                        statusView.text = message
-                    } else if (modelManager.isExtraReady(entry.key)) {
-                        selectModel(entry.dir)
-                    } else {
-                        statusView.text = "$message, но файлы не прошли проверку — смотри журнал"
-                    }
-                }
-            }
-        )
-    }
-
-    // Список установленных моделей: APK-модель + zip-модели.
-    private fun onSwitchModel() {
-
-        val dirs = modelManager.installedDirs()
-
-        if (dirs.isEmpty()) {
-            statusView.text = "Установленных моделей нет"
-            return
-        }
-
-        val active = modelManager.activeDirName()
-
-        val names = dirs.map { dir -> if (dir == active) "$dir ✓" else dir }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Модель распознавания")
-            .setItems(names) { _, index ->
-                val dir = dirs.getOrNull(index) ?: return@setItems
-                selectModel(dir)
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
     }
 
     // --- 3. Мозг ---
@@ -793,6 +511,12 @@ class SettingsScreen : Activity() {
             return
         }
 
+        // Один голос — Дмитрий, он вшит. Скачивания голосов нет (задание 01.01.27).
+        if (voices.none { voiceRepository.isInstalled(it) }) {
+            voiceSubtitle.text = "Голос не найден в сборке"
+            return
+        }
+
         val selected = voiceRepository.selectedVoice()?.id ?: VoiceRepository.DEFAULT_VOICE
         val index = voices.indexOfFirst { it.id == selected }.coerceAtLeast(0)
 
@@ -801,97 +525,9 @@ class SettingsScreen : Activity() {
 
         val voice = voices[index]
 
-        voiceSubtitle.text = voice.title + " · " + voiceRepository.sizeText(voice) +
-            if (voiceRepository.isInstalled(voice)) " · на месте" else " · нужно скачать"
-
-        pendingVoices.removeAllViews()
-
-        for (item in voices) {
-
-            if (voiceRepository.isInstalled(item)) continue
-
-            val pendingRow = row()
-
-            pendingRow.addView(RowIcon(this, R.drawable.ic_download), rowIconParams())
-
-            pendingRow.addView(
-                TextView(this).apply {
-                    text = item.title + " · " + voiceRepository.sizeText(item)
-                    textSize = 14f
-                    setTextColor(Theme.TEXT)
-                },
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-                    .apply { marginStart = dp(12f) }
-            )
-
-            pendingRow.addView(
-                AccentButton(this, "Скачать").apply { onTap = { onVoiceDownload(item) } }
-            )
-
-            pendingRow.setPadding(0, dp(4f), 0, 0)
-            pendingVoices.addView(pendingRow)
-        }
+        voiceSubtitle.text = voice.title + " · " + voiceRepository.sizeText(voice) + " · на месте"
     }
 
-    private fun onVoiceSelected(index: Int) {
-
-        val voices = voiceRepository.voices()
-        val voice = voices.getOrNull(index) ?: return
-
-        if (!voiceRepository.isInstalled(voice)) {
-            statusView.text = "Голос «" + voice.title + "» ещё не скачан — нажми «Скачать»"
-            refreshVoices()
-            return
-        }
-
-        voiceRepository.select(voice.id)
-        piperTts.switchVoice()
-        piperTts.warmUp()
-        statusView.text = "Голос: " + voice.title
-        refreshVoices()
-    }
-
-    private fun onVoiceDownload() {
-        onVoiceDownload(voiceRepository.selectedVoice() ?: return)
-    }
-
-    private fun onVoiceDownload(voice: VoiceRepository.PiperVoice) {
-
-        if (voiceRepository.isInstalled(voice)) {
-            statusView.text = "Голос «" + voice.title + "» уже на месте"
-            return
-        }
-
-        statusView.text = "Скачиваю голос " + voice.title + "..."
-        voiceSubtitle.text = voice.title + " · скачиваю 0%"
-
-        Thread({
-            voiceRepository.download(
-                voice = voice,
-                onProgress = { percent ->
-                    runOnUiThread {
-                        val text = voice.title + " · " +
-                            (if (percent >= 0) "качаю $percent%" else "качаю ${-percent} МБ")
-                        statusView.text = text
-                        voiceSubtitle.text = text
-                    }
-                },
-                onDone = { ok, message ->
-                    runOnUiThread {
-                        statusView.text = message
-                        if (ok) {
-                            voiceRepository.select(voice.id)
-                            piperTts.switchVoice()
-                            piperTts.warmUp()
-                        } else {
-                            voiceSubtitle.text = voice.title + " · " + message
-                        }
-                        refreshVoices()
-                    }
-                }
-            )
-        }, "brat-voice-dl").start()
-    }
 
     private fun onPreviewVoice() {
 
@@ -1038,50 +674,36 @@ class SettingsScreen : Activity() {
 
     private fun refreshModelRow() {
 
-        if (modelManager.isModelReady()) {
-            modelSubtitle.text = "Скачана: " + modelManager.sizeText()
-            modelButton.setLabel("Удалить")
-        } else {
-            modelSubtitle.text = "~95 МБ · не скачана"
-            modelButton.setLabel("Скачать")
+        val engine = sherpaEngine ?: SpeechEngines.recognizer(this)
+        val dir = engine.modelFolder()
+
+        modelSubtitle.text = when {
+            engine.isLoading() -> "Загружаю модель…"
+            downloading -> "Скачиваю GigaAM-v3…"
+            engine.isLoaded() -> GigaModel.status(dir) + " · загружена"
+            else -> GigaModel.status(dir)
         }
 
-        refreshCompareSection()
+        if (engine.isLoaderBusy()) modelButton.setLabel("Жди…")
+        else modelButton.setLabel(if (GigaModel.isReady(dir)) "Удалить" else "Скачать")
     }
 
-    private fun refreshAbout() {
-
-        val version = try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
-        } catch (e: Exception) {
-            "?"
-        }
-
-        val stt = if (modelManager.isModelReady()) {
-            "модель на месте (" + modelManager.sizeText() + ")"
-        } else {
-            "модель не скачана"
-        }
-
-        val voice = voiceRepository.selectedVoice()?.title ?: "Дмитрий"
-
-        aboutText.text = "Версия: $version (БРАТ AI)\n" +
-            "Распознавание: $stt\n" +
-            "Голос: $voice\n" +
-            "Всё хранится и работает на телефоне. Наружу — ничего."
-    }
-
+    // Кнопка «Скачать» / «Удалить» — единственное действие с моделью.
     private fun onModelButton() {
 
-        if (modelManager.isModelReady()) {
+        val engine = sherpaEngine ?: SpeechEngines.recognizer(this)
+        sherpaEngine = engine
+
+        val dir = engine.modelFolder()
+
+        if (GigaModel.isReady(dir)) {
 
             AlertDialog.Builder(this)
                 .setTitle("Удалить модель?")
-                .setMessage("Распознавание перестанет работать, пока не скачаешь заново.")
+                .setMessage("Распознавание не будет работать, пока не скачаешь заново.")
                 .setPositiveButton("Удалить") { _, _ ->
-                    sherpaEngine?.releaseModel()
-                    sherpaEngine = null
-                    modelManager.deleteModel()
+                    engine.releaseModel()
+                    dir.deleteRecursively()
                     statusView.text = "Модель удалена"
                     refreshModelRow()
                     refreshAbout()
@@ -1092,38 +714,74 @@ class SettingsScreen : Activity() {
             return
         }
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7)
+        if (downloading) {
+            statusView.text = "Уже скачиваю"
+            return
         }
 
-        statusView.text = "Скачиваю: 0%"
-        modelSubtitle.text = "Скачиваю: 0% · модель распознавания"
+        downloading = true
+        refreshModelRow()
 
-        Thread({
-            modelManager.download(
-                onProgress = { percent ->
-                    runOnUiThread {
-                        val text = if (percent >= 0) "Скачиваю: $percent%" else "Скачиваю: ${-percent} МБ"
-                        statusView.text = text
-                        modelSubtitle.text = text + " · модель распознавания"
-                    }
-                },
-                onDone = { ok, message ->
-                    runOnUiThread {
-                        statusView.text = message
-                        refreshModelRow()
-                        refreshAbout()
-                        if (!ok) modelSubtitle.text = message
+        GigaDownloader(dir).download(
+            onProgress = { percent ->
+                runOnUiThread {
+                    val text = GigaModel.progressText(percent)
+                    statusView.text = text
+                    modelSubtitle.text = text
+                }
+            },
+            onDone = { ok, message ->
+                runOnUiThread {
+                    downloading = false
+                    statusView.text = message
+                    refreshModelRow()
+                    refreshAbout()
+                    if (ok) {
+                        // После скачивания — загрузка модели в фоне (статус «Загружаю модель…»).
+                        engine.loadModelAsync { ready ->
+                            runOnUiThread {
+                                refreshModelRow()
+                                statusView.text = if (ready) {
+                                    "Модель готова"
+                                } else {
+                                    engine.loadError().ifEmpty { "Модель не загрузилась" }
+                                }
+                            }
+                        }
                     }
                 }
-            )
-        }, "brat-model-dl").start()
+            }
+        )
+    }
+
+
+    private fun refreshAbout() {
+
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        } catch (e: Exception) {
+            "?"
+        }
+
+        val engine = sherpaEngine ?: SpeechEngines.recognizer(this)
+        val stt = when {
+            engine.isLoaded() -> "GigaAM-v3, готова"
+            GigaModel.isReady(engine.modelFolder()) -> "GigaAM-v3 скачана, не загружена"
+            else -> "GigaAM-v3 не скачана"
+        }
+
+        val voice = voiceRepository.selectedVoice()?.title ?: "Дмитрий"
+
+        aboutText.text = "Версия: $version (БРАТ AI)\n" +
+            "Распознавание: $stt\n" +
+            "Голос: $voice\n" +
+            "Всё хранится и работает на телефоне. Наружу — ничего."
     }
 
     private fun onCheckOffline() {
 
-        if (!modelManager.isModelReady()) {
-            statusView.text = "Сначала скачай модель"
+        if (!(sherpaEngine ?: SpeechEngines.recognizer(this)).isAvailable()) {
+            statusView.text = "Модель не загружена"
             return
         }
 
@@ -1159,98 +817,13 @@ class SettingsScreen : Activity() {
     }
 
     // Один .zip: формат (zipformer / t-one / gigaam) определяется по содержимому.
-    private fun pickModelFile() {
-
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "application/zip"
-            // Некоторые файловые менеджеры отдают zip как octet-stream.
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
-                "application/zip", "application/x-zip-compressed", "application/octet-stream"
-            ))
-        }
-
-        startActivityForResult(
-            Intent.createChooser(intent, "Выбери zip с моделью"),
-            REQUEST_PICK_MODEL
-        )
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == REQUEST_PICK_LLM && resultCode == RESULT_OK && data?.data != null) {
-
-            statusView.text = "Копирую модель: 0%"
-
-            Thread({
-                llmModels.importFromUri(
-                    data.data!!,
-                    onProgress = { progress ->
-                        runOnUiThread {
-                            statusView.text = if (progress <= 100) {
-                                "Копирую модель: $progress%"
-                            } else {
-                                "Копирую модель: $progress МБ"
-                            }
-                        }
-                    }
-                ) { ok, message ->
-                    runOnUiThread {
-                        statusView.text = message
-                        refreshLlmRow()
-                        refreshAbout()
-                    }
-                }
-            }, "brat-llm-import").start()
-
-            return
-        }
-
-        if (requestCode != REQUEST_PICK_MODEL || resultCode != RESULT_OK || data?.data == null) {
-            return
-        }
-
-        val uri = data.data!!
-
-        statusView.text = "Устанавливаю модель из zip..."
-
-        modelManager.installFromZip(uri) { ok, message ->
-            runOnUiThread {
-                statusView.text = message
-                refreshModelRow()
-                refreshAbout()
-
-                if (ok) {
-                    // Поднимаем новую модель сразу в ФОНЕ: onnx-сессия создаётся
-                    // 1–3 с, и на главном потоке экран замирал («не поднялась» без причины).
-                    sherpaEngine?.releaseModel()
-
-                    sherpaEngine?.loadModelAsync { ready ->
-                        runOnUiThread {
-                            statusView.text = if (ready) {
-                                message + " — готова к работе"
-                            } else {
-                                message + " — не поднялась, смотри лог"
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     override fun onDestroy() {
         sherpaEngine?.stop()
         sherpaEngine = null
         super.onDestroy()
     }
 
-    // Красный для «файлы не прошли проверку».
-    private val ERROR_COLOR = 0xFFB3261E.toInt()
-
     private companion object {
-        private const val REQUEST_PICK_MODEL = 7101
         private const val REQUEST_PICK_LLM = 7102
     }
 }
