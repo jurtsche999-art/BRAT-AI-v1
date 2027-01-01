@@ -51,6 +51,9 @@ class SettingsScreen : Activity() {
     private lateinit var statusView: TextView
     private lateinit var modelSubtitle: TextView
 
+    // Единственная кнопка работы с моделью: «Скачать» / «Удалить».
+    private lateinit var modelButton: AccentButton
+
     private lateinit var voiceSegment: SegmentedControl
 
     private lateinit var voiceRepository: VoiceRepository
