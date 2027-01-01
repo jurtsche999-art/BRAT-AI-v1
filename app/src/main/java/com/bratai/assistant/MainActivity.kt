@@ -45,6 +45,7 @@ import com.bratai.assistant.speech.AndroidTtsEngine
 import com.bratai.assistant.speech.TtsEngine
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
+import com.bratai.assistant.speech.sherpa.SingleModel
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
 import com.bratai.assistant.speech.sherpa.SpeechEngines
 import com.bratai.assistant.speech.sherpa.VoiceRepository
@@ -1685,9 +1686,30 @@ class MainActivity : Activity() {
 
         // Движок один: Sherpa-ONNX (потоково, с hotwords). Модель — на экране «Голос».
         if (!sherpaModels.isModelReady()) {
+            val dir = sherpaModels.activeDirName()
+            val file = java.io.File(sherpaModels.modelDir(), "model.onnx")
+            val why = if (file.isFile) SingleModel.decide(file).reason else "нет файлов модели"
+            android.util.Log.w("BRAT", "stt: модель $dir не готова — $why")
             status.text = "Нужна модель распознавания — экран настроек, шестерёнка справа"
+            chatFeed.add(false, "Модель «$dir» не готова: $why")
+            mainScreen.setLines(chatFeed.all())
             mainScreen.setOrb(OrbState.IDLE)
             return
+        }
+
+        // Модель на месте. Если папка с «своей» моделью не подходит (opset, нет файлов,
+        // недокачана) — возвращаемся на встроенную zipformer, а не молчим и не падаем.
+        if (!sherpaModels.isModelReady() &&
+            sherpaModels.activeDirName() != SherpaModelManager.DIR_NAME
+        ) {
+            android.util.Log.w("BRAT", "stt: своя модель не готова — возвращаю zipformer-ru")
+            sherpaModels.resetToBuiltIn()
+            sherpaEngine.releaseModel()
+            chatFeed.add(
+                false,
+                "Своя модель не подошла — включил встроенную zipformer. Детали в журнале."
+            )
+            mainScreen.setLines(chatFeed.all())
         }
 
         // Модель на месте, а движок ещё поднимается (старт приложения / первый тап):

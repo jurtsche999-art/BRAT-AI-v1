@@ -111,12 +111,34 @@ class SherpaModelManager(private val context: Context) {
             ?.map { it.name }?.sorted() ?: emptyList()
 
     // Совместима ли папка: zipformer (три onnx + tokens) или одиночный onnx + tokens.
+    //
+    // Одиночный onnx проверяем ещё и по метаданным/opset: папка с моделью, которую
+    // sherpa не примет (например, ai.onnx.ml = 5 из конвертации PyTorch), раньше
+    // проходила эту проверку и падала уже в НАТИВНОМ коде — процесс умирал молча.
     fun isModelDir(dir: File): Boolean {
-        val names = dir.listFiles()?.filter { it.isFile }?.map { it.name } ?: return false
-        val tokens = names.any { it.equals("tokens.txt", ignoreCase = true) }
+
+        val files = dir.listFiles()?.filter { it.isFile } ?: return false
+        val names = files.map { it.name }
+
+        // Недокачанный файл — папка не готова.
+        if (names.any { it.endsWith(".part") }) return false
+
+        val tokens = names.any {
+            it.lowercase().contains("tokens") && it.lowercase().endsWith(".txt")
+        }
         if (!tokens) return false
-        val onnx = names.filter { it.endsWith(".onnx", ignoreCase = true) }
-        if (onnx.size == 1) return true
+
+        val onnx = files.filter { it.name.endsWith(".onnx", ignoreCase = true) }
+
+        if (onnx.size == 1) {
+            val decision = SingleModel.decide(onnx.first())
+            if (!decision.supported) {
+                android.util.Log.w("BRAT", "папка ${dir.name} не годится: ${decision.reason}")
+                return false
+            }
+            return true
+        }
+
         return names.any { it.equals("encoder.onnx", true) } &&
             names.any { it.equals("decoder.onnx", true) } &&
             names.any { it.equals("joiner.onnx", true) }
