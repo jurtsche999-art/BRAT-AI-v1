@@ -102,6 +102,16 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         android.util.Log.w("BRAT", GigaModel.logLine(dir))
 
+        // Проверка ДО sherpa: «сырой» файл из HF (ai.onnx.ml = 5) валит процесс
+        // в нативном коде, Kotlin-catch его не ловит (tombstone_06).
+        val reject = ModelCheck.rejectReason(File(dir, GigaModel.ONNX))
+
+        if (reject.isNotEmpty()) {
+            loadError = "Модель не подошла: " + reject
+            android.util.Log.w("BRAT", "stt: " + loadError)
+            return false
+        }
+
         val config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE),
             modelConfig = OfflineModelConfig(
