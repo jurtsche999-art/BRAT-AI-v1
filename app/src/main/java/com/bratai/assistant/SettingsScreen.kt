@@ -630,7 +630,10 @@ class SettingsScreen : Activity() {
             .setItems(names) { _, index ->
                 val file = files.getOrNull(index) ?: return@setItems
                 llmModels.select(file)
-                statusView.text = "Модель: " + file.name
+                // Выбрал модель — значит хочет ею пользоваться: включаем сразу,
+                // иначе «не включается» и непонятно почему (жалоба 01.01.27).
+                llmModels.setEnabled(true)
+                statusView.text = "Модель: " + file.name + " · включена"
                 refreshLlmRow()
             }
             .setNegativeButton("Отмена", null)
@@ -820,6 +823,47 @@ class SettingsScreen : Activity() {
     }
 
     // Один .zip: формат (zipformer / t-one / gigaam) определяется по содержимому.
+    // Результат выбора своей GGUF. Раньше этого метода не было вовсе: файл
+    // выбирался, а приложение молча ничего не делало (задание 01.01.27,
+    // жалоба «своя gguf не выбирается»).
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode != REQUEST_PICK_LLM) return
+        if (resultCode != android.app.Activity.RESULT_OK || data?.data == null) return
+
+        val uri = data.data!!
+        statusView.text = "Своя модель: читаю файл…"
+
+        Thread({
+            llmModels.importFromUri(
+                uri,
+                onProgress = { percent ->
+                    runOnUiThread {
+                        statusView.text = if (percent >= 0) {
+                            "Своя модель: $percent%"
+                        } else {
+                            "Своя модель: ${percent} МБ"
+                        }
+                    }
+                },
+                onDone = { ok, message ->
+                    runOnUiThread {
+                        statusView.text = message
+                        refreshLlmRow()
+                        refreshAbout()
+                        if (ok) {
+                            // Своя модель выбрана — включаем мозг сразу.
+                            llmModels.setEnabled(true)
+                            statusView.text = message + " · включена"
+                            refreshLlmRow()
+                        }
+                    }
+                }
+            )
+        }, "brat-llm-import").start()
+    }
+
     override fun onDestroy() {
         sherpaEngine?.stop()
         sherpaEngine = null
