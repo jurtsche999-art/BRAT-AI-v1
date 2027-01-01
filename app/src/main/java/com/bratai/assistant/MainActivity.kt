@@ -1742,6 +1742,16 @@ class MainActivity : Activity() {
             engineLoading = true
             status.text = "Поднимаю движок распознавания..."
 
+            // Большая модель: предупреждаем в ленте, чтобы не тыкали кнопку (задание 01.01.27).
+            val modelMb = sherpaModels.modelDir()
+                .listFiles()?.filter { it.isFile && it.name.endsWith(".onnx", true) }
+                ?.sumOf { it.length() }?.div(1024 * 1024) ?: 0L
+
+            if (modelMb > 200) {
+                chatFeed.add(false, "Загружаю модель ($modelMb МБ), это может занять несколько секунд")
+                mainScreen.setLines(chatFeed.all())
+            }
+
             sherpaEngine.loadModelAsync { ready ->
                 UiCall.call(this) ui@{
                     engineLoading = false

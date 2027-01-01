@@ -27,6 +27,25 @@ object SingleModel {
 
     enum class Kind { TONE_ONLINE, NEMO_OFFLINE, UNSUPPORTED }
 
+    // Ветка по одному model_type из метаданных (задание 01.01.27): human читаемый лог.
+    enum class Branch(val log: String) { ZIPFORMER("zipformer"), TONE("tone"), NEMO("nemo"), REFUSED("отказ") }
+
+    fun branchOf(kind: Kind): Branch = when (kind) {
+        Kind.TONE_ONLINE -> Branch.TONE
+        Kind.NEMO_OFFLINE -> Branch.NEMO
+        Kind.UNSUPPORTED -> Branch.REFUSED
+    }
+
+    // Строка для журнала: «stt: model_type=<значение> → ветка=<...>».
+    fun branchLine(modelType: String, kind: Kind): String {
+        val shown = modelType.ifBlank { "нет" }
+        return "stt: model_type=$shown → ветка=" + branchOf(kind).log +
+            when (kind) {
+                Kind.TONE_ONLINE, Kind.NEMO_OFFLINE -> ", hotwords выключены"
+                Kind.UNSUPPORTED -> ", sherpa не вызываем"
+            }
+    }
+
     data class Decision(
         val kind: Kind,
         val reason: String = ""

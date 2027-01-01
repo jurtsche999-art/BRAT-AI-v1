@@ -138,6 +138,15 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         val decision = SingleModel.decide(model)
 
+        // model_type печатаем ОДНОЙ строкой вместе с веткой (задание 01.01.27):
+        // stt: model_type=t-one → ветка=tone, hotwords выключены
+        val modelType = ModelOnnx.value(model, ModelOnnx.KEY_MODEL_TYPE)
+
+        android.util.Log.w(
+            "BRAT", SingleModel.branchLine(modelType, decision.kind) +
+                if (decision.supported) "" else " — " + decision.reason
+        )
+
         if (!decision.supported) {
             android.util.Log.w("BRAT", "Модель не подошла: " + decision.reason)
             return false
@@ -610,16 +619,16 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
 
         if (running) return
 
-        if (loadModel()) {
-            // t-one поднимается отдельной веткой: свой распознаватель, частота и паддинги.
-            if (toneMode) {
-                startListeningTone(onPartial, onFinal, onError)
-                return
-            }
-        } else {
-            onError(if (isAvailable()) "движок распознавания не поднялся" else "локальная модель не скачана")
+        // t-one поднимается отдельной веткой: свой распознаватель, частота и паддинги.
+        if (toneMode) {
+            startListeningTone(onPartial, onFinal, onError)
             return
         }
+
+        // Загрузка модели НИКОГДА на UI-потоке: 137 МБ onnx поднимаются секунды, а
+        // на главном потоке это ANR (задание 01.01.27). Если движок не поднят —
+        // грузим в фоне и стартуем после готовности.
+        if (!loadModelAsyncInternal(onPartial, onFinal, onError)) return
 
         // Offline-модель (GigaAM): пишем звук и распознаём по остановке.
         if (offlineMode) {
@@ -767,6 +776,32 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         }, "brat-sherpa-stt")
 
         worker?.start()
+    }
+
+    // Неблокирующая подготовка движка: true — можно запускать сразу,
+    // false — загрузка идёт в фоне, старт произойдёт из колбэка.
+    private fun loadModelAsyncInternal(
+        onPartial: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onError: (String) -> Unit
+    ): Boolean {
+
+        if (isLoaded()) return true
+
+        if (released || !isAvailable()) {
+            onError(if (isAvailable()) "движок распознавания не поднялся" else "локальная модель не скачана")
+            return false
+        }
+
+        loadModelAsync { ready ->
+            if (!ready) {
+                onError("движок распознавания не поднялся")
+            } else {
+                startListening(onPartial, onFinal, onError)
+            }
+        }
+
+        return false
     }
 
     // Запись звука для offline-модели: держим буфер и распознаём после stop().

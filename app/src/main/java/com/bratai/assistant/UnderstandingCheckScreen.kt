@@ -265,8 +265,14 @@ class UnderstandingCheckScreen : Activity() {
             return
         }
 
-        if (!sherpaEngine.loadModel()) {
-            statusView.text = "Модель не открылась"
+        // Загрузка модели только в фоне (на UI-потоке это ANR при 137 МБ).
+        if (!sherpaEngine.isLoaded()) {
+            statusView.text = "Загружаю модель…"
+            sherpaEngine.loadModelAsync { ready ->
+                UiCall.call(this) ui@{
+                    if (ready) checkPhrase(index) else statusView.text = "Модель не открылась"
+                }
+            }
             return
         }
 

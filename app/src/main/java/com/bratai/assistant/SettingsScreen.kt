@@ -1137,8 +1137,15 @@ class SettingsScreen : Activity() {
         sherpaEngine = engine
         engine.stop()
 
-        if (!engine.isLoaded() && !engine.loadModel()) {
-            statusView.text = if (engine.isAvailable()) "Модель не открылась" else "Сначала скачай модель"
+        // Загрузка модели только в фоне: на UI-потоке это ANR при 137 МБ.
+        if (!engine.isLoaded()) {
+            statusView.text = "Загружаю модель…"
+            engine.loadModelAsync { ready ->
+                runOnUiThread {
+                    if (ready) onCheckOffline() else statusView.text =
+                        if (engine.isAvailable()) "Модель не открылась" else "Сначала скачай модель"
+                }
+            }
             return
         }
 
