@@ -50,6 +50,8 @@ class SettingsScreen : Activity() {
     private lateinit var statusView: TextView
     private lateinit var modelButton: AccentButton
     private lateinit var modelSubtitle: TextView
+
+    private var compareBox: LinearLayout? = null
     private lateinit var voiceSegment: SegmentedControl
 
     private lateinit var voiceRepository: VoiceRepository
@@ -378,60 +380,127 @@ class SettingsScreen : Activity() {
         buildCompareSection(body)
     }
 
-    // Сравнение распознавателей: zipformer / t-one / gigaam в одной папке.
+    // Состояние моделей распознавания — одна таблица, без «включено/не включено» гаданий.
+    //
+    // Раньше строки были невнятные: «tone (137 МБ, streaming) ✓» без объяснения,
+    // что именно скачано и что из выбранного не работает. Теперь для каждой модели:
+    // что это, сколько на диске, готова ли и одна кнопка действия.
     private fun buildCompareSection(body: LinearLayout) {
 
-        body.addView(
+        compareBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(compareBox)
+
+        refreshCompareSection()
+    }
+
+    private fun refreshCompareSection() {
+
+        val box = compareBox ?: return
+        box.removeAllViews()
+
+        box.addView(
             TextView(this).apply {
-                text = "Сравнение моделей распознавания"
+                text = "Модели распознавания: что скачано и что включено"
                 textSize = 14f
                 setTextColor(Theme.TEXT)
-                setPadding(0, dp(10f), 0, dp(2f))
+                setPadding(0, dp(10f), 0, dp(4f))
             }
         )
 
-        val active = modelManager.activeDirName()
+        val items = ModelStatus.items(modelManager)
 
-        for (entry in modelManager.extraModels()) {
+        for (item in items) {
+
+            box.addView(
+                TextView(this).apply {
+                    // Для сломанной модели пишем причину: opset, нет tokens, недокачка.
+                    val reason = if (item.ready == ModelStatus.Ready.BROKEN) {
+                        val model = java.io.File(modelManager.baseDir(), item.dir + "/model.onnx")
+                        if (model.isFile) SingleModel.decide(model).reason else "нет файлов модели"
+                    } else ""
+                    text = ModelStatus.line(item, reason)
+                    textSize = 13f
+                    setTextColor(
+                        when (item.ready) {
+                            ModelStatus.Ready.READY -> Theme.TEXT
+                            ModelStatus.Ready.MISSING -> Theme.TEXT_SECONDARY
+                            ModelStatus.Ready.BROKEN -> ERROR_COLOR
+                        }
+                    )
+                }
+            )
 
             val row = row()
 
             row.addView(
                 TextView(this).apply {
-                    text = ExtraModels.title(entry) + if (entry.dir == active) " ✓" else ""
-                    textSize = 13f
-                    setTextColor(Theme.TEXT)
+                    text = "${item.dir} · ${item.kind} · ${item.sizeMb} МБ"
+                    textSize = 12.5f
+                    setTextColor(Theme.TEXT_SECONDARY)
                 },
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
 
-            val ready = modelManager.isExtraReady(entry.key)
+            val label = ModelStatus.action(item)
 
             row.addView(
-                AccentButton(this, if (ready) "Включить" else "Скачать").apply {
-                    onTap = {
-                        if (ready) selectModel(entry.dir)
-                        else downloadExtraModel(entry)
+                AccentButton(this, label).apply {
+                    // «Включена» — не кнопка: активную модель показываем серым.
+                    if (item.active && item.ready == ModelStatus.Ready.READY) {
+                        alpha = 0.5f
+                        isClickable = false
+                    } else {
+                        onTap = { onModelAction(item) }
                     }
                 }
             )
 
-            body.addView(row)
+            box.addView(row)
         }
 
-        body.addView(
+        box.addView(
             AccentButton(this, "← Вернуться на zipformer").apply {
                 onTap = { selectModel(SherpaModelManager.DIR_NAME) }
             }
         )
 
-        body.addView(
+        box.addView(
             hint(
-                "Переключение — одним тапом, все модели лежат рядом и не удаляются. " +
-                    "В журнале после каждой фразы будет строка «stt: время распознавания»: " +
-                    "сравнивай её на одинаковых фразах."
+                "Переключение — одним тапом, модели лежат рядом и не удаляются. " +
+                    "Модели без файлов серые: сначала «Скачать». " +
+                    "В журнале после каждой фразы — «stt: время распознавания» для сравнения."
             )
         )
+    }
+
+    // Действие по строке модели: скачать / скачать заново / включить.
+    private fun onModelAction(item: ModelStatus.Item) {
+
+        if (item.ready != ModelStatus.Ready.READY) {
+            downloadDir(item)
+            return
+        }
+
+        if (!item.active) selectModel(item.dir)
+    }
+
+    // Скачивание модели по её папке: zipformer — из model_urls.json, остальные —
+    // из models_extra.json, неизвестные — скачивание «своей» папки не поддерживаем.
+    private fun downloadDir(item: ModelStatus.Item) {
+
+        if (item.dir == SherpaModelManager.DIR_NAME) {
+            onModelButton()
+            return
+        }
+
+        val extra = modelManager.extraModels().firstOrNull { it.dir == item.dir }
+
+        if (extra == null) {
+            statusView.text = "Папку «${item.dir}» не знаю — выбери её через «Выбрать» (zip)"
+            return
+        }
+
+        downloadExtraModel(extra)
     }
 
     // Переключение активной модели и перезапуск движка.
@@ -505,6 +574,7 @@ class SettingsScreen : Activity() {
                 runOnUiThread {
                     refreshModelRow()
                     refreshAbout()
+                    refreshCompareSection()
                     if (!ok) {
                         statusView.text = message
                     } else if (modelManager.isExtraReady(entry.key)) {
@@ -974,6 +1044,8 @@ class SettingsScreen : Activity() {
             modelSubtitle.text = "~95 МБ · не скачана"
             modelButton.setLabel("Скачать")
         }
+
+        refreshCompareSection()
     }
 
     private fun refreshAbout() {
@@ -1165,6 +1237,9 @@ class SettingsScreen : Activity() {
         sherpaEngine = null
         super.onDestroy()
     }
+
+    // Красный для «файлы не прошли проверку».
+    private val ERROR_COLOR = 0xFFB3261E.toInt()
 
     private companion object {
         private const val REQUEST_PICK_MODEL = 7101

@@ -313,6 +313,12 @@ class SherpaModelManager(private val context: Context) {
         return entry.files.all { verifyFile(File(dir, it.name), it.sizeBytes, it.sha256) }
     }
 
+    // Сколько мегабайт уже лежит в папке модели (без .part).
+    fun sizeOf(dirName: String): Long =
+        File(baseDir(), dirName)
+            .listFiles(FileFilter { file -> !file.name.endsWith(".part") })
+            ?.sumOf { it.length() }?.div(1024 * 1024) ?: 0L
+
     // Есть ли встроенная zipformer (проверяем файлы по model_urls.json, независимо
     // от того, какая модель выбрана сейчас).
     fun isBuiltInReady(): Boolean {

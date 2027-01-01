@@ -475,6 +475,10 @@ class MainActivity : Activity() {
             object : MainScreen.Callbacks {
 
                 override fun onMicTap() {
+                    // Тап во время подъёма движка/скачивания модели игнорируем:
+                    // раньше он ставил вторую загрузку и экран моргал «не поднялся».
+                    if (engineLoading) return
+
                     if (listeningActive) {
                         stopListening()
                     } else {
