@@ -313,6 +313,18 @@ class SherpaModelManager(private val context: Context) {
         return entry.files.all { verifyFile(File(dir, it.name), it.sizeBytes, it.sha256) }
     }
 
+    // Есть ли встроенная zipformer (проверяем файлы по model_urls.json, независимо
+    // от того, какая модель выбрана сейчас).
+    fun isBuiltInReady(): Boolean {
+
+        val dir = File(baseDir(), DIR_NAME)
+        val expected = files(DIR_NAME)
+
+        if (expected.isEmpty()) return false
+
+        return expected.all { verifyFile(File(dir, it.name), it.sizeBytes, "") }
+    }
+
     // Развёрнутая установка из zip: появляется папка, которой нет в списках.
     fun customDirs(): List<String> =
         baseDir().listFiles { f -> f.isDirectory && isModelDir(f) }

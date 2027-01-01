@@ -515,7 +515,9 @@ class MainActivity : Activity() {
         // создаётся 1–3 с, и на главном потоке это был белый экран при старте.
         if (sherpaModels.isModelReady()) {
             sherpaEngine.loadModelAsync { ready ->
-                if (!ready && sherpaModels.activeDirName() != "zipformer-ru") {
+                if (!ready && sherpaModels.activeDirName() != "zipformer-ru" &&
+                    sherpaModels.isBuiltInReady()
+                ) {
                     // Своя модель не подошла — возвращаемся на встроенную,
                     // чтобы распознавание продолжало работать.
                     android.util.Log.w("BRAT", "stt: своя модель не поднялась — откат на zipformer-ru")
@@ -1698,17 +1700,32 @@ class MainActivity : Activity() {
         }
 
         // Модель на месте. Если папка с «своей» моделью не подходит (opset, нет файлов,
-        // недокачана) — возвращаемся на встроенную zipformer, а не молчим и не падаем.
+        // недокачана) — возвращаемся на zipformer, но ТОЛЬКО если он сам на месте.
+        // Иначе писали «поворот на zipformer» в пустую папку и снова молчали.
         if (!sherpaModels.isModelReady() &&
             sherpaModels.activeDirName() != SherpaModelManager.DIR_NAME
         ) {
-            android.util.Log.w("BRAT", "stt: своя модель не готова — возвращаю zipformer-ru")
-            sherpaModels.resetToBuiltIn()
-            sherpaEngine.releaseModel()
-            chatFeed.add(
-                false,
-                "Своя модель не подошла — включил встроенную zipformer. Детали в журнале."
-            )
+            if (sherpaModels.isBuiltInReady()) {
+                android.util.Log.w("BRAT", "stt: своя модель не готова — возвращаю zipformer-ru")
+                sherpaModels.resetToBuiltIn()
+                sherpaEngine.releaseModel()
+                chatFeed.add(
+                    false,
+                    "Своя модель не подошла — включил встроенную zipformer. Детали в журнале."
+                )
+            } else {
+                android.util.Log.w(
+                    "BRAT", "stt: своя модель не готова и zipformer нет — нужна загрузка модели"
+                )
+                chatFeed.add(
+                    false,
+                    "Модель не подошла и zipformer не скачан — скачай модель " +
+                        "(Настройки → Скачать) или выбери модель в списке."
+                )
+                mainScreen.setLines(chatFeed.all())
+                mainScreen.setOrb(OrbState.IDLE)
+                return
+            }
             mainScreen.setLines(chatFeed.all())
         }
 

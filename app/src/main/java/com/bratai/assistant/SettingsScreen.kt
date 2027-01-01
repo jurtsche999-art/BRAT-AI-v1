@@ -435,7 +435,25 @@ class SettingsScreen : Activity() {
     }
 
     // Переключение активной модели и перезапуск движка.
+    //
+    // Правило: активной и «готовой» модель становится ТОЛЬКО если её файлы прошли
+    // проверку (размер + SHA-256 из списка, для одиночного onnx ещё opset и
+    // метаданные). Иначе выбор не сохраняем — иначе приложение запоминало пустую
+    // папку и на кнопке разговора писалось «нет файлов модели».
     private fun selectModel(dir: String) {
+
+        val expected = if (dir == SherpaModelManager.DIR_NAME) {
+            modelManager.files(SherpaModelManager.DIR_NAME)
+        } else {
+            modelManager.extraModels().firstOrNull { it.dir == dir }?.files.orEmpty()
+        }
+
+        val modelFile = java.io.File(modelManager.modelDir(), "model.onnx")
+
+        if (dir != SherpaModelManager.DIR_NAME && expected.isEmpty() && !modelFile.isFile) {
+            statusView.text = "Модель «$dir» ещё не скачана — сначала «Скачать»"
+            return
+        }
 
         modelManager.selectDir(dir)
 
@@ -445,18 +463,23 @@ class SettingsScreen : Activity() {
 
         statusView.text = "Модель: $dir"
 
-        val file = java.io.File(modelManager.modelDir(), "model.onnx")
-        val decision = if (file.isFile) SingleModel.decide(file) else null
-
-        if (decision != null && !decision.supported) {
-            statusView.text = "Модель: $dir — не подойдёт: ${decision.reason}"
-            android.util.Log.w("BRAT", "stt: выбран ${dir}, ${decision.reason}")
+        if (modelFile.isFile) {
+            val decision = SingleModel.decide(modelFile)
+            if (!decision.supported) {
+                statusView.text = "Модель: $dir — не подойдёт: ${decision.reason}"
+                android.util.Log.w("BRAT", "stt: выбран ${dir}, ${decision.reason}")
+                refreshModelRow()
+                return
+            }
         }
 
         engine.loadModelAsync { ready ->
             runOnUiThread {
-                if (ready) statusView.text = "Модель: $dir — готова"
-                else statusView.text = "Модель: $dir — не поднялась, смотри лог"
+                statusView.text = when {
+                    ready -> "Модель: $dir — готова"
+                    !modelManager.isModelReady() -> "Модель: $dir — файлы не проверены (скачай заново)"
+                    else -> "Модель: $dir — не поднялась, смотри лог"
+                }
             }
         }
 
@@ -480,10 +503,15 @@ class SettingsScreen : Activity() {
             },
             onDone = { ok, message ->
                 runOnUiThread {
-                    statusView.text = message
                     refreshModelRow()
                     refreshAbout()
-                    if (ok) selectModel(entry.dir)
+                    if (!ok) {
+                        statusView.text = message
+                    } else if (modelManager.isExtraReady(entry.key)) {
+                        selectModel(entry.dir)
+                    } else {
+                        statusView.text = "$message, но файлы не прошли проверку — смотри журнал"
+                    }
                 }
             }
         )
