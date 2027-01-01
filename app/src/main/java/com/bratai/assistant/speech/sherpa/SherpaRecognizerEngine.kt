@@ -50,6 +50,9 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         )
     }
 
+    // Настройки: какой вариант распознавателя выбран (с hotwords / без).
+    private val settings get() = context.getSharedPreferences("brat_settings", Context.MODE_PRIVATE)
+
     private var recognizer: OnlineRecognizer? = null
 
     // Offline-распознаватель (GigaAM) живёт отдельно от streaming.
@@ -391,6 +394,15 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         worker?.start()
     }
 
+    // Вариант распознавателя: «hotwords» или «plain» (после отказа горячих слов).
+    fun variantName(): String =
+        SafeSherpa.variant(settings.getString(SafeSherpa.KEY_VARIANT, null))
+
+    // Вернуть попытку с hotwords (например, после обновления словаря).
+    fun resetVariant() {
+        settings.edit().putString(SafeSherpa.KEY_VARIANT, SafeSherpa.VARIANT_HOTWORDS).apply()
+    }
+
     // Движок уже поднят (можно слушать без ожидания).
     fun isLoaded(): Boolean = recognizer != null || offlineRecognizer != null || toneRecognizer != null
 
@@ -418,6 +430,16 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
         val bpeVocab = bpeVocabFile()
         val useHotwords = bpeVocab.isFile
 
+        // Вариант распознавателя: с hotwords или без (см. SafeSherpa).
+        // Без hotwords zipformer работает так же, но не падает от «горячих слов».
+        val variant = SafeSherpa.variant(settings.getString(SafeSherpa.KEY_VARIANT, null))
+        val withHotwords = useHotwords && variant == SafeSherpa.VARIANT_HOTWORDS
+
+        android.util.Log.w(
+            "BRAT", "stt: вариант=$variant, bpe_vocab=${bpeVocab.isFile}, " +
+                "hotwords=${if (withHotwords) hotwordsFile().length() else 0} байт"
+        )
+
         // Одиночный onnx (t-one / GigaAM): тип решает SingleModel по метаданным —
         // t-one только в streaming-распознавателе, gigaam в offline nemo_ctc.
         val single = ModelZip.singleOnnx(dir)
@@ -438,8 +460,8 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             // value_head_dims, num_heads). С "zipformer" sherpa берёт класс v1, ищет
             // attention_dims и делает _Exit(-1): процесс умирает молча, без краша.
             modelType = "zipformer2",
-            modelingUnit = if (useHotwords) "bpe" else "cjkchar",
-            bpeVocab = if (useHotwords) bpeVocab.absolutePath else ""
+            modelingUnit = if (withHotwords) "bpe" else "cjkchar",
+            bpeVocab = if (withHotwords) bpeVocab.absolutePath else ""
         )
 
         val config = OnlineRecognizerConfig(
@@ -450,16 +472,42 @@ class SherpaRecognizerEngine(private val context: Context) : SpeechEngine {
             // hotwords живут только в modified_beam_search (проверено по исходникам sherpa)
             decodingMethod = "modified_beam_search",
             maxActivePaths = 4,
-            hotwordsFile = if (useHotwords) hotwordsFile().absolutePath else "",
+            hotwordsFile = if (withHotwords) hotwordsFile().absolutePath else "",
             hotwordsScore = HOTWORDS_SCORE
         )
 
-        recognizer = try {
+        // 1. Выбранный вариант (обычно с hotwords).
+        val loaded = try {
             // assetManager = null → модель читается с диска (filesDir)
             OnlineRecognizer(config = config)
         } catch (e: Throwable) {
-            android.util.Log.w("BRAT", "Sherpa не поднялся: ${e.message}")
+            android.util.Log.w("BRAT", "Sherpa не поднялся (вариант=$variant): ${e.message}")
             null
+        }
+
+        // 2. Не поднялся — повторяем БЕЗ hotwords: это режим не может упасть на
+        //    кодировке горячих слов. Выбор запоминаем, чтобы впредь грузить сразу его.
+        recognizer = loaded ?: run {
+
+            if (!withHotwords) return@run null
+
+            android.util.Log.w("BRAT", "stt: hotwords не подошли — вариант без hotwords")
+            settings.edit().putString(SafeSherpa.KEY_VARIANT, SafeSherpa.VARIANT_PLAIN).apply()
+
+            try {
+                val plain = config.copy(
+                    modelConfig = config.modelConfig.copy(
+                        modelingUnit = "cjkchar",
+                        bpeVocab = ""
+                    ),
+                    hotwordsFile = "",
+                    hotwordsScore = 0.0f
+                )
+                OnlineRecognizer(config = plain)
+            } catch (e: Throwable) {
+                android.util.Log.w("BRAT", "Sherpa не поднялся без hotwords: ${e.message}")
+                null
+            }
         }
 
         return recognizer != null
