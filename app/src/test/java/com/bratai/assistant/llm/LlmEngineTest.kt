@@ -252,13 +252,11 @@ class LlmEngineTest {
     fun defaultModelIsQ4Km() {
 
         // Адрес по умолчанию теперь в коде (model_urls.json убран вместе с моделями STT).
-        val info = LlmModelManager.ModelInfo(
-            LlmModelManager.DEFAULT_URL, 0L, ""
-        )
+        val url = LlmModelManager.DEFAULT_URL
 
-        assertTrue("по умолчанию Q4_K_M", info.url.contains("q4_k_m"))
-        assertTrue(info.url.endsWith(".gguf"))
-        assertTrue(info.url.startsWith("https://huggingface.co/Qwen/"))
+        assertTrue("по умолчанию Q4_K_M", url.contains("q4_k_m"))
+        assertTrue(url.endsWith(".gguf"))
+        assertTrue(url.startsWith("https://huggingface.co/Qwen/"))
     }
 
     @Test
