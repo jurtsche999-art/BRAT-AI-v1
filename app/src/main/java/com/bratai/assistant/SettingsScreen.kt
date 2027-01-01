@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.bratai.assistant.llm.LlmModelManager
 import com.bratai.assistant.speech.sherpa.ExtraModels
+import com.bratai.assistant.speech.sherpa.ModelStatus
 import com.bratai.assistant.speech.sherpa.PiperTtsEngine
 import com.bratai.assistant.speech.sherpa.SherpaModelManager
 import com.bratai.assistant.speech.sherpa.SherpaRecognizerEngine
