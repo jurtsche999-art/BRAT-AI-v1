@@ -40,8 +40,10 @@ android {
     }
 
     // База знаний — SQLite: сжатая в APK она требует распаковки и висит в памяти.
+    // Модель GigaAM (305 МБ) и Silero VAD лежат в APK как есть: на распаковку
+    // сжатого 300-МБ файла уходят десятки секунд, а копирование целого — секунды.
     androidResources {
-        noCompress += "sqlite"
+        noCompress += listOf("sqlite", "onnx")
     }
 
     compileOptions {
