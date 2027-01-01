@@ -2,7 +2,6 @@ package com.bratai.assistant.llm
 
 import android.content.Context
 import android.net.Uri
-import com.bratai.assistant.JsonCodec
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -15,8 +14,13 @@ class LlmModelManager(private val context: Context) {
 
     companion object {
 
-        const val ASSET_URLS = "model_urls.json"
+        // Адрес модели по умолчанию. Раньше жил в assets/model_urls.json, но тот файл
+        // убран вместе с моделями распознавания (задание 01.01.27) — и кнопка
+        // «Скачать мозг» перестала находить адрес («Не нашёл адрес модели»).
         const val DEFAULT_FILE_NAME = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+        const val DEFAULT_URL =
+            "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 
         // Ниже этого размера GGUF не считается моделью (50 МБ).
         const val MIN_READY_BYTES = 50L * 1024 * 1024
@@ -29,18 +33,6 @@ class LlmModelManager(private val context: Context) {
         const val KEY_MODEL_FILE = "llm_model_file"
 
         data class ModelInfo(val url: String, val sizeBytes: Long, val sha256: String)
-
-        // Разбор раздела llm из assets/model_urls.json — чистая часть.
-        fun parseModelInfo(json: String): ModelInfo? {
-
-            val locator = LlmLocator.parse(json) ?: return null
-
-            return ModelInfo(locator.url, locator.sizeBytes, locator.sha256)
-        }
-
-        // Имя файла по умолчанию берём из адреса модели (URL → .../имя.gguf).
-        fun defaultFileName(json: String): String =
-            LlmLocator.parse(json)?.defaultFile?.name ?: DEFAULT_FILE_NAME
 
         fun sha256Hex(file: File): String {
 
@@ -84,27 +76,13 @@ class LlmModelManager(private val context: Context) {
         return File(dir, defaultName())
     }
 
-    fun defaultName(): String = try {
-        defaultFileName(context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() })
-    } catch (e: Exception) {
-        DEFAULT_FILE_NAME
-    }
+    fun defaultName(): String = DEFAULT_FILE_NAME
 
     fun select(file: File) {
         settings.edit().putString(KEY_MODEL_FILE, file.name).apply()
     }
 
-    fun info(): ModelInfo? {
-
-        val json = try {
-            context.assets.open(ASSET_URLS).bufferedReader().use { it.readText() }
-        } catch (e: Exception) {
-            android.util.Log.w("BRAT", "model_urls.json: ${e.message ?: e.javaClass.simpleName}")
-            return null
-        }
-
-        return parseModelInfo(json)
-    }
+    fun info(): ModelInfo = ModelInfo(DEFAULT_URL, 0L, "")
 
     // Файл меньше MIN_READY_BYTES — недокачанная копия или мусор: модель
     // «включена», но llama падает на каждом вопросе (тихая поломка).
@@ -141,11 +119,6 @@ class LlmModelManager(private val context: Context) {
     fun download(onProgress: (Int) -> Unit, onDone: (Boolean, String) -> Unit) {
 
         val expected = info()
-
-        if (expected == null) {
-            onDone(false, "Не нашёл адрес модели")
-            return
-        }
 
         val target = File(modelsDir(), defaultName())
         val dir = target.parentFile
@@ -198,6 +171,17 @@ class LlmModelManager(private val context: Context) {
             android.util.Log.w("BRAT", "скачивание модели: ${e.message ?: e.javaClass.simpleName}")
             temp.delete()
             onDone(false, "Не скачалось: ${e.message ?: e.javaClass.simpleName}")
+            return
+        }
+
+        android.util.Log.w(
+            "BRAT", "мозг скачан: ${temp.length()} байт (${temp.length() / 1024 / 1024} МБ), " +
+                "минимум для готовности ${MIN_READY_BYTES / 1024 / 1024} МБ"
+        )
+
+        if (temp.length() < MIN_READY_BYTES) {
+            temp.delete()
+            onDone(false, "Файл слишком мал: ${temp.length()} байт")
             return
         }
 

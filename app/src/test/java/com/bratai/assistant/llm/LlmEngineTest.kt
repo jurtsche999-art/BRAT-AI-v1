@@ -249,22 +249,15 @@ class LlmEngineTest {
     }
 
     @Test
-    fun modelInfoParsesFromAssets() {
+    fun defaultModelIsQ4Km() {
 
-        val candidates = listOf(
-            File("src/main/assets/model_urls.json"),
-            File("app/src/main/assets/model_urls.json")
+        // Адрес по умолчанию теперь в коде (model_urls.json убран вместе с моделями STT).
+        val info = LlmModelManager.ModelInfo(
+            LlmModelManager.DEFAULT_URL, 0L, ""
         )
 
-        val file = candidates.firstOrNull { it.isFile }
-        assertNotNull("model_urls.json не найден", file)
-
-        val info = LlmModelManager.parseModelInfo(file!!.readText())
-
-        assertNotNull("раздел llm не разобран", info)
-        assertTrue("по умолчанию Q4_K_M", info!!.url.contains("q4_k_m"))
-        assertTrue("размер известен", info.sizeBytes > 1_000_000_000L)
-        assertEquals(64, info.sha256.length)
+        assertTrue("по умолчанию Q4_K_M", info.url.contains("q4_k_m"))
+        assertTrue(info.url.endsWith(".gguf"))
         assertTrue(info.url.startsWith("https://huggingface.co/Qwen/"))
     }
 
