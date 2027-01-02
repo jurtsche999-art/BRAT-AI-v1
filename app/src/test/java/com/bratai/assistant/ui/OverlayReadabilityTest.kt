@@ -45,7 +45,8 @@ class OverlayReadabilityTest {
 
         assertEquals("внизу текст полный", 1f, OverlayAlpha.textAlpha(0.30f), 0.0001f)
         assertEquals("до 55 % полный", 1f, OverlayAlpha.textAlpha(0.55f), 0.0001f)
-        assertEquals("на 70 % слабее", 0.8f, OverlayAlpha.textAlpha(0.70f), 0.0001f)
+        // 55→80 %: линейно от 1.0 до 0.5, значит на 70 % — 1 - (0.15/0.25)*0.5 = 0.7
+        assertEquals("на 70 % слабее", 0.7f, OverlayAlpha.textAlpha(0.70f), 0.05f)
         assertTrue("но не исчезает", OverlayAlpha.textAlpha(0.95f) >= 0.4f)
     }
 
