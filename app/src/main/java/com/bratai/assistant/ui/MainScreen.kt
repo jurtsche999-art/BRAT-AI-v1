@@ -31,6 +31,11 @@ class MainScreen(
     private val callbacks: Callbacks
 ) {
 
+    // Журнал: сколько символов реально нарисовано и можно ли листать пузырь
+    // (задание 02.01.27). Вызывается из View один раз на новую реплику.
+    var onBubbleMeasured: (chars: Int, dpHeight: Int, scrollable: Boolean) -> Unit =
+        { _, _, _ -> }
+
     interface Callbacks {
         fun onMicTap()
         fun onSettings()
@@ -371,7 +376,6 @@ class MainScreen(
         // что именно нарисовано (задание 02.01.27).
         private var logged = false
 
-        var onBubbleMeasured: (Int, Int, Boolean) -> Unit = { _, _, _ -> }
         private var maxScrollOffset = 0
 
         // Жест: прокрутка вверх/вниз на одну реплику за порог касания.
@@ -697,7 +701,7 @@ class MainScreen(
                 if (!logged) {
                     logged = true
                     val dpHeight = (bubbleHeight / resources.displayMetrics.density).toInt()
-                    onBubbleMeasured(line.text.length, dpHeight, scrollable)
+                    this@MainScreen.onBubbleMeasured(line.text.length, dpHeight, scrollable)
                 }
 
                 // Светлая полоска-подсветка у пузырей «брат» — мягкость.
