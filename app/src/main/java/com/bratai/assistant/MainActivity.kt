@@ -496,6 +496,12 @@ class MainActivity : Activity() {
             }
         )
 
+        // Сколько символов реально нарисовано и можно ли листать пузырь (задание 02.01.27).
+        mainScreen.onBubbleMeasured = { chars, dpHeight, scrollable ->
+            onLog("bubble: пузырь $chars символов, высота $dpHeight dp, " +
+                "прокрутка " + if (scrollable) "yes" else "no")
+        }
+
         chatFeed = ChatFeed(ChatFeed.PrefsStore(this))
 
         // Откреплённые TextView: статусы старой логики («Команда распознана»
@@ -1860,6 +1866,9 @@ class MainActivity : Activity() {
 
         // Голосом — не больше 120 символов (≈9 с синтеза). Полный текст остаётся
         // в пузыре на экране: раньше 293 символа давали 20 с озвучки.
+        // Задание 02.01.27: без этого не видно, что именно уходит в озвучку.
+        onLog("tts: текст=\"${text.take(200)}\"")
+
         val spokenText = SpeechLimit.cut(text)
 
         if (spokenText != text) {

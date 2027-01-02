@@ -170,12 +170,40 @@ class FactsBase(
 
     // Рецепт: имя, ингредиенты, время. Голосом — только состав (≤120 символов),
     // полный текст шагов остаётся на экране.
+    // Стем в базе иногда с хвостовым пробелом («борщ ») — тогда точное сравнение
+    // по стему даёт rows=0, хотя рецепты есть. Ищем ещё и по имени (LIKE).
+    private fun recipeByName(stem: String): FactRow? {
+
+        val db = db() ?: return null
+        val clean = stem.trim().lowercase()
+        if (clean.length < 3) return null
+
+        val sql = "SELECT name, kind, value FROM facts WHERE kind = ? AND lower(name) LIKE ? LIMIT 1"
+
+        return try {
+            db.rawQuery(sql, arrayOf("recipe_name", "%$clean%")).use { cursor ->
+                if (!cursor.moveToNext()) return null
+                val row = FactRow(cursor.getString(0), cursor.getString(1), cursor.getString(2) ?: "")
+                onLog("facts: рецепт по имени «${row.name}» (стем в базе не совпал)")
+                row
+            }
+        } catch (e: Exception) {
+            onLog("facts: рецепт по имени не удался (${e.message})")
+            null
+        }
+    }
+
     private fun recipeAnswer(stem: String, kind: String): String? {
 
         fun take(k: String): String? = lookup(stem, k).firstOrNull()?.value?.trim()
             ?.takeIf { it.isNotEmpty() && it != "рецепт" }
 
-        val name = take("recipe_name") ?: return null
+        val name = take("recipe_name")
+            ?: recipeByName(stem)?.let { it.value.trim() }?.takeIf { it.isNotEmpty() }
+
+        // Рецепт есть, а ингредиентов не сохранили — честно говорим об этом,
+        // модель не спрашиваем (задание 02.01.27).
+        if (name == null) return null
         val category = take("recipe_category")
         val ingredients = take("recipe_ingredients")
         val time = take("recipe_time")
@@ -190,8 +218,12 @@ class FactsBase(
             "recipe_time" -> if (time != null) "$name — время готовки: $time." else
                 "$name — время не указано."
             "recipe_ingredients" -> {
-                if (ingredients == null) null
-                else {
+                if (ingredients == null) {
+                    // Рецепт есть, состава нет: говорим прямо и не зовём модель —
+                    // пусть не сочиняет «примерно так» (задание 02.01.27).
+                    onLog("recipe: у «$name» нет ингредиентов — модели не спрашиваем")
+                    "Рецепт «$name» есть, но ингредиенты не сохранены."
+                } else {
                     val head = if (category != null) "$name — ${category.lowercase()}." else "$name."
                     "$head Нужно: $ingredients."
                 }

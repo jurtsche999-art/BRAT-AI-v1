@@ -359,7 +359,19 @@ class MainScreen(
 
         // Прокрутка ленты вверх: на сколько реплик отступили от свежих.
         // 0 — у кнопки самые новые; растёт при листании вверх.
+        @Volatile private var bubbleScrollable = false
+
         private var scrollOffset = 0
+
+        // Прокрутка ВНУТРИ длинного пузыря: задание 02.01.27 — не обрезать текст,
+        // а дать листать. Значение — в строках от начала пузыря.
+        private var bubbleScroll = 0
+
+        // Раз в кадр — одно сообщение в журнал о размере пузыря, чтобы видеть,
+        // что именно нарисовано (задание 02.01.27).
+        private var logged = false
+
+        var onBubbleMeasured: (Int, Int, Boolean) -> Unit = { _, _, _ -> }
         private var maxScrollOffset = 0
 
         // Жест: прокрутка вверх/вниз на одну реплику за порог касания.
@@ -403,6 +415,8 @@ class MainScreen(
 
             val grew = value.size > lines.size
 
+            bubbleScroll = 0
+            logged = false
             val wasAtBottom = scrollOffset == 0
 
             lines.clear()
@@ -474,6 +488,23 @@ class MainScreen(
 
                     // Один свайп = 10 сообщений; дальше в историю — ещё 10.
                     val page = Metrics.SHOW_LINES
+
+                    // Сначала листаем длинный пузырь, только потом — историю.
+                    if (bubbleScrollable) {
+
+                        if (scrollAccum >= step) {
+                            bubbleScroll = (bubbleScroll - 2).coerceAtLeast(0)
+                            invalidate()
+                            scrollAccum = 0f
+                            return true
+                        } else if (scrollAccum <= -step) {
+                            bubbleScroll += 2
+                            invalidate()
+                            scrollAccum = 0f
+                            return true
+                        }
+                        return true
+                    }
 
                     if (scrollAccum >= step) {
                         val next = (scrollOffset + page).coerceAtMost(maxScrollOffset)
@@ -586,7 +617,21 @@ class MainScreen(
                 // Ширина пузыря = самая длинная строка + отступы.
                 val textWidth = rows.maxOfOrNull { textPaint.measureText(it) } ?: 0f
                 val bubbleWidth = (textWidth + bubblePadH * 2).coerceAtMost(limit)
-                val bubbleHeight = rows.size * lineH + bubblePadV * 2
+
+                // Текст не обрезаем: пузырь растёт по содержимому. Высота ограничена
+                // только экраном над разделителем — тогда текст листается внутри
+                // пузыря свайпом (задание 02.01.27).
+                val maxBubbleHeight = (bottom - dp(12f)).coerceAtLeast(lineH * 4)
+
+                val fullHeight = rows.size * lineH + bubblePadV * 2
+                val bubbleHeight = fullHeight.coerceAtMost(maxBubbleHeight)
+                val rowsVisible = ((bubbleHeight - bubblePadV * 2) / lineH).toInt().coerceAtLeast(1)
+                val scrollable = rows.size > rowsVisible
+                if (index == shown.indices.last) bubbleScrollable = scrollable
+
+                if (scrollable) {
+                    bubbleScroll = bubbleScroll.coerceIn(0, rows.size - rowsVisible)
+                }
 
                 val top = y - bubbleHeight
 
@@ -625,9 +670,34 @@ class MainScreen(
 
                 var baseline = top + bubblePadV - fontMetrics.ascent
 
-                for (row in rows) {
-                    canvas.drawText(row, left + bubblePadH, baseline, textPaint)
+                val first = if (scrollable) bubbleScroll else 0
+                val last = (first + rowsVisible).coerceAtMost(rows.size)
+
+                for (indexRow in first until last) {
+                    canvas.drawText(rows[indexRow], left + bubblePadH, baseline, textPaint)
                     baseline += lineH
+                }
+
+                // Индикатор прокрутки: видно, что текст продолжается.
+                if (scrollable) {
+                    val barHeight = bubbleHeight * rowsVisible / rows.size
+                    val barY = top + bubblePadV + (bubbleHeight - bubblePadV * 2 - barHeight) *
+                        (if (rows.size > rowsVisible) bubbleScroll.toFloat() / (rows.size - rowsVisible) else 0f)
+
+                    bubblePaint.color = 0xFF7A8794.toInt()
+                    bubblePaint.alpha = (alpha * 160).toInt()
+                    bubblePaint.clearShadowLayer()
+                    canvas.drawRoundRect(
+                        android.graphics.RectF(right - dp(3f), barY, right - dp(1f), barY + barHeight),
+                        dp(2f).toFloat(), dp(2f).toFloat(), bubblePaint
+                    )
+                }
+
+                // Задание 02.01.27: в журнал — сколько символов и можно ли листать.
+                if (!logged) {
+                    logged = true
+                    val dpHeight = (bubbleHeight / resources.displayMetrics.density).toInt()
+                    onBubbleMeasured(line.text.length, dpHeight, scrollable)
                 }
 
                 // Светлая полоска-подсветка у пузырей «брат» — мягкость.

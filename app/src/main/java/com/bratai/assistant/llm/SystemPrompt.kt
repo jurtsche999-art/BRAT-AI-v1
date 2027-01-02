@@ -67,6 +67,26 @@ object SystemPrompt {
     // Малая модель (1–2B в Q4) не закрывает реплику и продолжает шаблон:
     // «Толстой. user какая самая длинная книга…» — режем жёстко, как решил хозяин
     // (слово «user» в обычном русском ответе практически не встречается).
+    // Латиница внутри русского ответа — почти всегда огрызок шаблона или «potsy»,
+    // которого в ответе быть не должно (задание 02.01.27). Выбрасываем такие куски,
+    // но сохраняем короткие аббревиатуры латиницей, если они стоят отдельно.
+    private val LATIN_CHUNK = Regex("[A-Za-z][A-Za-z'`-]{2,}")
+
+    fun dropLatin(text: String): String {
+
+        if (text.isEmpty()) return text
+
+        // Явные англоязычные фразы (три слова латиницей подряд) — выкидываем целиком.
+        var value = LATIN_CHUNK.replace(text) { match ->
+            // Оставляем одиночные короткие слова-названия (Ubuntu, Wi-Fi) длиной до 8,
+            // остальное — мусор из шаблона.
+            if (match.value.length <= 8) match.value else " "
+        }
+
+        value = value.replace(Regex("\\s+"), " ").trim()
+        return value
+    }
+
     fun clean(answer: String): String {
 
         var text = answer
@@ -87,6 +107,8 @@ object SystemPrompt {
         } else if (role != null) {
             text = text.substring(text.indexOf('\n').let { if (it > 0) it + 1 else 0 })
         }
+
+        text = dropLatin(text)
 
         text = text.replace(Regex("\\s+"), " ").trim()
 
