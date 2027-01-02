@@ -19,32 +19,34 @@ class MainUiLogicTest {
     }
 
     @Test
-    fun overlayAlphaFadesFrom33To50() {
+    fun overlayAlphaFadesFrom33To45() {
 
-        val mid = OverlayAlpha.alpha(0.415f)
+        // Задание 02.01.27: затухание начинается выше — с 45 % (было 50 %).
+        val mid = OverlayAlpha.alpha(0.39f)
 
-        assertTrue(mid > 0.3f && mid < 0.7f)
+        assertTrue("в середине затухания полупрозрачно: $mid", mid > 0.3f && mid < 0.7f)
 
         // монотонно убывает
-        assertTrue(OverlayAlpha.alpha(0.34f) > OverlayAlpha.alpha(0.42f))
-        assertTrue(OverlayAlpha.alpha(0.42f) > OverlayAlpha.alpha(0.49f))
+        assertTrue(OverlayAlpha.alpha(0.34f) > OverlayAlpha.alpha(0.39f))
+        assertTrue(OverlayAlpha.alpha(0.39f) > OverlayAlpha.alpha(0.44f))
     }
 
     @Test
-    fun overlayAlphaIsZeroAbove50Percent() {
+    fun overlayAlphaIsZeroAbove45Percent() {
 
+        assertEquals(0f, OverlayAlpha.alpha(0.45f))
         assertEquals(0f, OverlayAlpha.alpha(0.50f))
         assertEquals(0f, OverlayAlpha.alpha(0.70f))
         assertEquals(0f, OverlayAlpha.alpha(1f))
     }
 
     @Test
-    fun linesAbove50PercentAreNotDrawn() {
+    fun linesAbove45PercentAreNotDrawn() {
 
-        assertFalse(OverlayAlpha.visible(0.50f))
+        assertFalse(OverlayAlpha.visible(0.45f))
         assertFalse(OverlayAlpha.visible(0.90f))
         assertTrue(OverlayAlpha.visible(0.33f))
-        assertTrue(OverlayAlpha.visible(0.49f))
+        assertTrue(OverlayAlpha.visible(0.44f))
     }
 
     @Test
