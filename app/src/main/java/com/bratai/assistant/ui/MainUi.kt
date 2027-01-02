@@ -93,6 +93,18 @@ object OverlayAlpha {
     fun visible(yNorm: Float): Boolean {
         return yNorm < FADE_END
     }
+
+    // Затухание ТЕКСТА у верхней кромки: полная яркость до 55 % высоты,
+    // к 80 % — вдвое слабее (задание 02.01.27: подложка плотная, растворяется
+    // только текст и только наверху).
+    const val TEXT_FADE_START = 0.55f
+    const val TEXT_FADE_END = 0.80f
+
+    fun textAlpha(yNorm: Float): Float {
+        if (yNorm <= TEXT_FADE_START) return 1f
+        val k = (yNorm - TEXT_FADE_START) / (TEXT_FADE_END - TEXT_FADE_START)
+        return (1f - k * 0.5f).coerceIn(0.4f, 1f)
+    }
 }
 
 // Префикс строки ленты.

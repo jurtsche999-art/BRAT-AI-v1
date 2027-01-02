@@ -497,9 +497,14 @@ class MainActivity : Activity() {
         )
 
         // Сколько символов реально нарисовано и можно ли листать пузырь (задание 02.01.27).
-        mainScreen.onBubbleMeasured = { chars, dpHeight, scrollable ->
+        mainScreen.onBubbleMeasured = { chars, dpHeight, scrollable, fits ->
             onLog("bubble: пузырь $chars символов, высота $dpHeight dp, " +
-                "прокрутка " + if (scrollable) "yes" else "no")
+                (if (fits) "влез=да" else "влез=нет") +
+                (if (scrollable) ", прокрутка yes" else ", прокрутка no"))
+        }
+
+        mainScreen.onScrollChanged = { offset, max ->
+            onLog("scroll: offset=$offset max=$max")
         }
 
         chatFeed = ChatFeed(ChatFeed.PrefsStore(this))

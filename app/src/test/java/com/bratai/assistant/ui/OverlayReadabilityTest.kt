@@ -41,6 +41,15 @@ class OverlayReadabilityTest {
     }
 
     @Test
+    fun textFadesOnlyNearTop() {
+
+        assertEquals("внизу текст полный", 1f, OverlayAlpha.textAlpha(0.30f), 0.0001f)
+        assertEquals("до 55 % полный", 1f, OverlayAlpha.textAlpha(0.55f), 0.0001f)
+        assertEquals("на 70 % слабее", 0.8f, OverlayAlpha.textAlpha(0.70f), 0.0001f)
+        assertTrue("но не исчезает", OverlayAlpha.textAlpha(0.95f) >= 0.4f)
+    }
+
+    @Test
     fun aboveFadeIsHidden() {
 
         assertFalse(OverlayAlpha.visible(0.46f))

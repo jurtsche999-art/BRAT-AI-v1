@@ -33,8 +33,11 @@ class MainScreen(
 
     // Журнал: сколько символов реально нарисовано и можно ли листать пузырь
     // (задание 02.01.27). Вызывается из View один раз на новую реплику.
-    var onBubbleMeasured: (chars: Int, dpHeight: Int, scrollable: Boolean) -> Unit =
-        { _, _, _ -> }
+    var onBubbleMeasured: (chars: Int, dpHeight: Int, scrollable: Boolean, fits: Boolean) -> Unit =
+        { _, _, _, _ -> }
+
+    // Журнал прокрутки: offset текущий и максимум.
+    var onScrollChanged: (offset: Int, max: Int) -> Unit = { _, _ -> }
 
     interface Callbacks {
         fun onMicTap()
@@ -421,6 +424,8 @@ class MainScreen(
 
             bubbleScroll = 0
             logged = false
+            // Позиция истории сохраняется, если человек её листал (задание 02.01.27):
+            // новая реплика не должна отбрасывать его в самый низ.
             val wasAtBottom = scrollOffset == 0
 
             lines.clear()
@@ -433,6 +438,8 @@ class MainScreen(
             // историю — остаёмся на месте (не выдёргиваем пользователя).
             if (wasAtBottom) scrollOffset = 0
             scrollOffset = scrollOffset.coerceIn(0, maxScrollOffset)
+
+            onScrollChanged(scrollOffset, maxScrollOffset)
 
             if (grew && wasAtBottom) startSlide()
 
@@ -514,6 +521,7 @@ class MainScreen(
                         val next = (scrollOffset + page).coerceAtMost(maxScrollOffset)
                         if (next != scrollOffset) {
                             scrollOffset = next
+                            onScrollChanged(scrollOffset, maxScrollOffset)
                             invalidate()
                         }
                         scrollAccum = 0f
@@ -521,6 +529,7 @@ class MainScreen(
                         val next = (scrollOffset - page).coerceAtLeast(0)
                         if (next != scrollOffset) {
                             scrollOffset = next
+                            onScrollChanged(scrollOffset, maxScrollOffset)
                             invalidate()
                         }
                         scrollAccum = 0f
@@ -639,18 +648,13 @@ class MainScreen(
 
                 val top = y - bubbleHeight
 
-                // Выше градиента — не рисуем вовсе; у верхней кромки — растворяем.
-                if (top < 0f) break
+                // Ушёл за верх экрана — дальше не рисуем: остальное достаётся прокруткой.
+                if (top < -bubbleHeight) break
 
-                val centerY = top + bubbleHeight / 2f
-                val yNorm = 1f - (centerY / h)
-
-                if (!OverlayAlpha.visible(yNorm)) {
-                    y = top - gap
-                    continue
-                }
-
-                val alpha = OverlayAlpha.alpha(yNorm)
+                // Подложка плотная ВСЕГДА: градиент к ней не применяем (задание 02.01.27).
+                // Раньше alpha = градиент × 0.98, и на 40 % высоты пузырь был 41 % —
+                // сквозь него были видны часы и иконки.
+                val alpha = 1f
 
                 // Пузырь: «ты» справа и темнее, «брат» слева и светлее.
                 val left = if (fromUser) w - outerPadding - bubbleWidth else outerPadding
@@ -669,8 +673,10 @@ class MainScreen(
                 canvas.drawRoundRect(rect, radius, radius, bubblePaint)
                 bubblePaint.clearShadowLayer()
 
-                // Текст внутри пузыря.
-                textPaint.alpha = (alpha * 255).toInt()
+                // Текст: затухание только у самой верхней кромки экрана (от 70 %),
+                // чтобы наверху он не наезжал на иконки, но читался.
+                val textAlpha = OverlayAlpha.textAlpha(1f - (top / h))
+                textPaint.alpha = (textAlpha * 255).toInt()
 
                 var baseline = top + bubblePadV - fontMetrics.ascent
 
@@ -701,7 +707,9 @@ class MainScreen(
                 if (!logged) {
                     logged = true
                     val dpHeight = (bubbleHeight / resources.displayMetrics.density).toInt()
-                    this@MainScreen.onBubbleMeasured(line.text.length, dpHeight, scrollable)
+                    this@MainScreen.onBubbleMeasured(
+                        line.text.length, dpHeight, scrollable, fullHeight <= maxBubbleHeight
+                    )
                 }
 
                 // Светлая полоска-подсветка у пузырей «брат» — мягкость.
