@@ -25,10 +25,13 @@ class LlmModelManager(private val context: Context) {
         // Ниже этого размера GGUF не считается моделью (50 МБ).
         const val MIN_READY_BYTES = 50L * 1024 * 1024
 
-        // Выше — на телефоне модель не поднимется: llama.cpp падает по памяти.
-        // 2500 МБ пускает Qwen3-4B Q4 (2381 МБ) при 5 ГБ свободных, t-lite 7B Q3
-        // (3494 МБ) остаётся за лимитом — она всё равно отвечает дольше таймаута.
-        const val MAX_LOAD_BYTES = 2500L * 1024 * 1024
+        // 3800 МБ: телефон 12 ГБ ОЗУ, свободно ~4,5 ГБ — Qwen2.5-7B Q3_K_M
+        // (3631 МБ) должен влезть (задание 02.01.27). Перед загрузкой всё равно
+        // проверяем свободную память: нужно размер модели + 700 МБ запаса.
+        const val MAX_LOAD_BYTES = 3800L * 1024 * 1024
+
+        // Запас памяти поверх размера модели: llama.cpp + контекст + KV-кэш.
+        const val MEMORY_RESERVE_BYTES = 700L * 1024 * 1024
         const val KEY_ENABLED = "llm_enabled"
         const val KEY_MODEL_FILE = "llm_model_file"
 
@@ -103,6 +106,45 @@ class LlmModelManager(private val context: Context) {
     }
 
     fun sizeText(): String = (modelFile().length() / 1024 / 1024).toString() + " МБ"
+
+    // Причина, по которой мозг сейчас нельзя спрашивать ("" — можно).
+    // Задание 02.01.27: при отказе в ленту должно уходить объяснение, а не тишина.
+    fun notReadyReason(): String {
+
+        if (!isEnabled()) return "мозг выключен"
+
+        val file = modelFile()
+
+        if (!file.isFile) return "модель не выбрана"
+        if (!isReady()) return "модель недокачана или битая"
+        if (file.length() > MAX_LOAD_BYTES) {
+            return "модель ${file.length() / 1024 / 1024} МБ больше лимита " +
+                "${MAX_LOAD_BYTES / 1024 / 1024} МБ"
+        }
+
+        val free = freeMemoryBytes()
+
+        if (free > 0 && file.length() + MEMORY_RESERVE_BYTES > free) {
+            return "не хватает памяти: свободно ${free / 1024 / 1024} МБ, " +
+                "нужно ${(file.length() + MEMORY_RESERVE_BYTES) / 1024 / 1024} МБ"
+        }
+
+        return ""
+    }
+
+    // Свободная память устройства (0 — не смог узнать, тогда не мешаем).
+    fun freeMemoryBytes(): Long {
+
+        return try {
+            val info = android.app.ActivityManager.MemoryInfo()
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            manager.getMemoryInfo(info)
+            info.availMem
+        } catch (e: Exception) {
+            android.util.Log.w("BRAT", "память: ${e.message ?: e.javaClass.simpleName}")
+            0L
+        }
+    }
 
     fun delete() {
         modelFile().delete()

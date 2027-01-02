@@ -370,6 +370,12 @@ class MainScreen(
         private var slide = 0f
         private var slideAnimator: android.animation.ValueAnimator? = null
 
+        // ShadowLayer работает только на программном слое — включаем один раз,
+        // иначе тень под пузырём не рисуется на GPU-слое.
+        init {
+            setLayerType(LAYER_TYPE_SOFTWARE, null)
+        }
+
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -602,10 +608,17 @@ class MainScreen(
                 val right = left + bubbleWidth
 
                 bubblePaint.color = if (fromUser) BubblePalette.USER else BubblePalette.ASSISTANT
-                bubblePaint.alpha = (alpha * 0.92f * 255).toInt()
+                bubblePaint.alpha = (alpha * OverlayAlpha.BUBBLE_ALPHA * 255).toInt()
 
                 val rect = android.graphics.RectF(left, top, right, top + bubbleHeight)
+
+                // Тень: отделяет пузырь от иконок и ярких обоев (задание 02.01.27).
+                bubblePaint.setShadowLayer(
+                    dp(OverlayAlpha.BUBBLE_SHADOW_DP).toFloat(), 0f,
+                    dp(1f).toFloat(), 0x40000000
+                )
                 canvas.drawRoundRect(rect, radius, radius, bubblePaint)
+                bubblePaint.clearShadowLayer()
 
                 // Текст внутри пузыря.
                 textPaint.alpha = (alpha * 255).toInt()

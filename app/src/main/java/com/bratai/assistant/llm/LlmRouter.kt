@@ -40,6 +40,29 @@ class LlmRouter(
         return file.isFile && file.length() <= LlmModelManager.MAX_LOAD_BYTES
     }
 
+    // Причина, по которой модель сейчас нельзя спросить ("" — можно).
+    // Задание 02.01.27: раньше в логе было «отвечает модель» и дальше тишина,
+    // потому что отказ не объяснялся. Теперь причина идёт в лог и в ленту.
+    fun refuseReason(): String {
+
+        if (!enabled) return "мозг выключен"
+        if (modelPath.isEmpty()) return "модель не выбрана"
+
+        val file = java.io.File(modelPath)
+
+        if (!file.isFile) return "файл модели не найден"
+        if (checkModelSize && file.length() > LlmModelManager.MAX_LOAD_BYTES) {
+            return "модель ${file.length() / 1024 / 1024} МБ больше лимита " +
+                "${LlmModelManager.MAX_LOAD_BYTES / 1024 / 1024} МБ"
+        }
+
+        engine.lastLoadError?.let { return it }
+
+        if (!engine.isLoaded()) return "модель не загружена"
+
+        return ""
+    }
+
     // Можно ли вообще спрашивать модель по этой команде (уже загружена).
     fun canAsk(command: AssistantCommand): Boolean =
         enabled && sizeOk() && engine.isLoaded() && command is AssistantCommand.Unknown

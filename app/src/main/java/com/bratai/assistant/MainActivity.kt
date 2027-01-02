@@ -1211,10 +1211,51 @@ class MainActivity : Activity() {
                 return@Thread
             }
 
-            // 5. Поиск — только для фактических вопросов.
+            // До решения «отвечает модель» проверяем, можно ли её вообще спросить:
+            // иначе в логе было «отвечает модель» и дальше тишина (задание 02.01.27).
+            val reason = llmRouter.refuseReason()
+            val modelUsable = reason.isEmpty()
+
+            if (!modelUsable) {
+                onLog("llm: canAsk=false ($reason) → поиск|отказ")
+            }
+
+            // 5. Поиск — только для фактических вопросов. Без мозга нефилософский
+            // вопрос некому пересказать — идём в поиск, чтобы не молчать.
             if (!SearchGate.isFactual(phrase)) {
-                onLog("wiki: не фактический вопрос — отвечает модель")
-                askModelFallback(phrase, logId)
+
+                if (modelUsable) {
+                    onLog("wiki: не фактический вопрос — отвечает модель")
+                    askModelFallback(phrase, logId)
+                    return@Thread
+                }
+
+                val fallbackText = try {
+                    wikiSearch.extract(parsed.entity.ifBlank { phrase })
+                } catch (e: Exception) {
+                    onLog("wiki: сбой (${e.message})")
+                    null
+                }
+
+                UiCall.call(this) ui@{
+
+                    chatFeed.add(false, "Мозг не загружен: $reason")
+
+                    if (fallbackText != null) {
+                        onLog("wiki: отвечаю началом статьи без модели")
+                        understandingLog.update(logId, "wiki-raw")
+                        status.text = "Ответ из поиска"
+                        result.text = fallbackText.take(400)
+                        speak(fallbackText.take(220).substringBeforeLast('.'))
+                    } else {
+                        status.text = "Мозг не загружен"
+                        mainScreen.setOrb(OrbState.IDLE)
+                        speak("Мозг не загружен: $reason")
+                    }
+
+                    mainScreen.setLines(chatFeed.all())
+                }
+
                 return@Thread
             }
 
@@ -1226,7 +1267,19 @@ class MainActivity : Activity() {
             }
 
             if (text == null) {
-                // Нет статьи или сеть не ответила — слово отдаём модели-ответчику.
+                // Нет статьи или сеть не ответила — слово отдаём модели-ответчику,
+                // если она вообще доступна.
+                if (!modelUsable) {
+                    onLog("llm: canAsk=false ($reason) → отказ")
+                    UiCall.call(this) ui@{
+                        chatFeed.add(false, "Мозг не загружен: $reason")
+                        mainScreen.setLines(chatFeed.all())
+                        status.text = "Мозг не загружен"
+                        mainScreen.setOrb(OrbState.IDLE)
+                        speak("Мозг не загружен: $reason")
+                    }
+                    return@Thread
+                }
                 onLog("wiki: ответа нет — отвечает модель")
                 UiCall.call(this) ui@{
                     understandingLog.update(logId, "wiki-none")
