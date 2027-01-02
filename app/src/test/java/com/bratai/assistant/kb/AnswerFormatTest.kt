@@ -86,7 +86,8 @@ class AnswerFormatTest {
 
         assertFalse("почему — модели", SearchGate.isFactual("почему небо голубое"))
         assertFalse(SearchGate.isFactual("придумай тост"))
-        assertFalse(SearchGate.isFactual("как приготовить плов"))
+        // Задание 02.01.27: готовку модель не сочиняет — уходит в поиск.
+        assertTrue("рецепт — в поиск, не модель", SearchGate.isFactual("как приготовить плов"))
         assertFalse(SearchGate.isFactual("переведи на английский"))
         assertFalse(SearchGate.isFactual("успокой меня"))
         assertFalse(SearchGate.isFactual("как дела"))

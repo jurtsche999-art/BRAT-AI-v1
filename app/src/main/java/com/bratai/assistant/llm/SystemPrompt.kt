@@ -70,18 +70,20 @@ object SystemPrompt {
     // Латиница внутри русского ответа — почти всегда огрызок шаблона или «potsy»,
     // которого в ответе быть не должно (задание 02.01.27). Выбрасываем такие куски,
     // но сохраняем короткие аббревиатуры латиницей, если они стоят отдельно.
-    private val LATIN_CHUNK = Regex("[A-Za-z][A-Za-z'`-]{2,}")
+    private val LATIN_CHUNK = Regex("[A-Za-z][A-Za-z'`-]*")
 
     fun dropLatin(text: String): String {
 
         if (text.isEmpty()) return text
 
         // Явные англоязычные фразы (три слова латиницей подряд) — выкидываем целиком.
-        var value = LATIN_CHUNK.replace(text) { match ->
-            // Оставляем одиночные короткие слова-названия (Ubuntu, Wi-Fi) длиной до 8,
-            // остальное — мусор из шаблона.
-            if (match.value.length <= 8) match.value else " "
-        }
+        // В русском ответе латинские слова — почти всегда мусор шаблона,
+        // поэтому убираем все. Не трогаем только строки, где русского нет вовсе
+        // (ответ пользователю латиницей), — так просит проверка 02.01.27.
+        val hasRussian = text.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
+        if (!hasRussian) return text
+
+        var value = LATIN_CHUNK.replace(text, " ")
 
         value = value.replace(Regex("\\s+"), " ").trim()
         return value

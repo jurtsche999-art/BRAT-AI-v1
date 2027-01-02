@@ -18,11 +18,21 @@ class LatinDropTest {
     }
 
     @Test
-    fun shortNamesStay() {
+    fun latinOnlyAnswerIsUntouched() {
+
+        // Если русского в ответе нет, латиницу не трогаем (перевод, названия).
+        val text = "Ubuntu is ready"
+
+        assertTrue(SystemPrompt.dropLatin(text) == text)
+    }
+
+    @Test
+    fun latinWordInsideRussianIsDropped() {
 
         val cleaned = SystemPrompt.dropLatin("Поставь Ubuntu и жди.")
 
-        assertTrue("названия не выкидываем: $cleaned", cleaned.contains("Ubuntu"))
+        assertTrue("латинское слово в русской фразе — мусор: $cleaned", !cleaned.contains("Ubuntu"))
+        assertTrue(cleaned.contains("Поставь"))
     }
 
     @Test
